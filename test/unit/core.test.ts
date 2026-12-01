@@ -190,6 +190,27 @@ describe("config parsing", () => {
     expect(parsed.diagnostics.some((message) => message.includes("expiresAt"))).toBe(true);
   });
 
+  it("accepts PID attach profiles and rejects pid with endpoint fields", () => {
+    const valid = parseConfig({
+      profiles: {
+        go: {
+          request: "attach",
+          adapter: "go",
+          pid: 4242,
+          targetIdentity: { uid: 501, pid: 4242, startIdentity: "start" },
+          connectionRef: "ref",
+        },
+      },
+    });
+    expect(valid.config.profiles?.go).toMatchObject({ request: "attach", pid: 4242 });
+    expect(valid.diagnostics).toEqual([]);
+    const conflict = parseConfig({
+      profiles: { bad: { request: "attach", adapter: "go", pid: 1, host: "127.0.0.1", port: 1 } },
+    });
+    expect(conflict.config.profiles?.bad).toBeUndefined();
+    expect(conflict.diagnostics.some((message) => message.includes("mutually exclusive"))).toBe(true);
+  });
+
   it("rejects unknown adapters and out-of-range timeouts", () => {
     const parsed = parseConfig({ startupTimeoutMs: 500_000, adapters: { ruby: { command: ["rdbg"] } } });
     expect(parsed.diagnostics).toHaveLength(2);

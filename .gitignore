@@ -11,3 +11,5 @@ fixtures/**/target/
 !package-lock.json
 !fixtures/node-ts/build/
 !fixtures/node-ts/build/**
+!fixtures/rust/src/bin/
+!fixtures/rust/src/bin/**

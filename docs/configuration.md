@@ -27,6 +27,13 @@
         { "debugPrefix": "/app", "localRoot": "." }
       ]
     },
+    "go-pid": {
+      "request": "attach",
+      "adapter": "go",
+      "pid": 4242,
+      "targetIdentity": { "uid": 501, "pid": 4242, "startIdentity": "Mon Dec  1 12:00:00 2026" },
+      "connectionRef": "go-worker-1"
+    },
     "worker": {
       "request": "launch",
       "adapter": "node",
@@ -77,6 +84,8 @@ An unmappable debugger path is shown as-is while the breakpoint stays unverified
 ## Attach authorization
 
 Interactive approval binds owner, scope, profile, adapter, target identity, and generation, and is consumed once. Headless use requires a matching preauthorization: exact workspace root, profile, `expiresAt`, and target identity. Wildcards are not supported.
+
+PID profiles (`pid`) are mutually exclusive with `host`/`port`. They require `targetIdentity.pid` to equal the profile pid and `connectionRef`; no listener identity is used. Go attach requires a debug build (`go build -gcflags=all=-N -l`) so line breakpoints exist.
 
 For `listen: true` profiles (Python P0), the target must connect to the adapter's fixed loopback port. `targetIdentity` and `connectionRef` are required; `listenerIdentity` is optional because the listener is the owned adapter.
 

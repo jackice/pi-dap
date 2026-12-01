@@ -20,6 +20,8 @@ export interface AttachRequest {
   port: number;
   pathMappings: readonly PathRule[];
   cwd: string;
+  /** PID attach（P1）；存在时不使用 host/port。 */
+  pid?: number;
   /** true 时由 adapter 监听固定端口，目标侧主动 connect；false 时连接已存在的监听。 */
   listen?: boolean;
 }
@@ -90,7 +92,13 @@ export const GO_ADAPTER: AdapterDescriptor = {
   connectMode: "tcp",
   commands: [["dlv", "dap"]],
   tcpArgs: (args, port) => [...args, `--listen=127.0.0.1:${port}`],
-  attachSupported: false,
+  attachSupported: true,
+  attachArguments: (request) => ({
+    request: "attach",
+    mode: "local",
+    ...(request.pid === undefined ? {} : { processId: request.pid, pid: request.pid }),
+    substitutePath: DELVE_MAPPINGS(request.pathMappings),
+  }),
   endpointLogPattern: /DAP server listening at:?\s*(127\.0\.0\.1|\[::1\]|localhost):(\d+)/i,
   launchArguments: (request) => ({
     request: "launch",
@@ -109,7 +117,12 @@ export const RUST_ADAPTER: AdapterDescriptor = {
   extensions: [".rs"],
   connectMode: "stdio",
   commands: [["lldb-dap"]],
-  attachSupported: false,
+  attachSupported: true,
+  attachArguments: (request) => ({
+    request: "attach",
+    ...(request.pid === undefined ? {} : { pid: request.pid }),
+    sourceMap: LLDB_MAPPINGS(request.pathMappings),
+  }),
   launchArguments: (request) => ({
     request: "launch",
     program: request.program,

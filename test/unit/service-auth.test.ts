@@ -141,6 +141,42 @@ describe("service authorization", () => {
     }
   });
 
+  it("requires identity and preauthorization for Go PID attach", async () => {
+    const dir = await root();
+    const actual = await readProcessIdentity(process.pid);
+    const profile = {
+      request: "attach" as const,
+      adapter: "go" as const,
+      pid: process.pid,
+      targetIdentity: actual!,
+      connectionRef: "ref",
+    };
+    const noAuth = await service(dir, { profiles: { go: profile } }).attach(
+      { action: "attach", profile: "go" },
+      { mode: "preauthorized" },
+    );
+    expect(noAuth.status).toBe("denied");
+    const preauth = {
+      action: "attach" as const,
+      workspaceRoot: dir,
+      profile: "go",
+      expiresAt: new Date(Date.now() + 60_000).toISOString(),
+      targetIdentity: { ...actual!, startIdentity: `${actual!.startIdentity}-x` },
+      connectionRef: "ref",
+    };
+    const mismatch = await service(dir, { profiles: { go: { ...profile, targetIdentity: { ...actual!, startIdentity: `${actual!.startIdentity}-x` } } }, preauthorizations: [preauth] }).attach(
+      { action: "attach", profile: "go" },
+      { mode: "preauthorized" },
+    );
+    expect(mismatch.status).toBe("denied");
+    expect(mismatch.code).toBe("E_IDENTITY");
+    const pythonPid = await service(dir, {
+      profiles: { py: { request: "attach", adapter: "python", pid: process.pid, targetIdentity: actual!, connectionRef: "r" } },
+      preauthorizations: [{ ...preauth, profile: "py" }],
+    }).attach({ action: "attach", profile: "py" }, { mode: "preauthorized" });
+    expect(pythonPid.status).toBe("unsupported");
+  });
+
   it("keeps the cleanup_failed gate until evidence is resolved", async () => {
     const dir = await root();
     const svc = service(dir, {});

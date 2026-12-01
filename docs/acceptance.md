@@ -33,13 +33,15 @@ This report records what was executed locally. Anything not executed is marked `
 | Linux aarch64 / Python / attach | PASS | controlled reverse connect in container |
 | Linux x64 / Python / attach | NOT_RUN | amd64 emulation only |
 | macOS arm64 / Go / launch | PASS | package-directory launch, goroutine stack, locals |
-| macOS arm64 / Go / attach | P1 | rejected by `E_UNSUPPORTED` |
+| macOS arm64 / Go / attach | NOT_RUN | PID attach implemented; macOS verification pending |
 | Linux aarch64 / Go / launch | PASS | docker with `--privileged --init`, Delve 1.27.2 |
+| Linux aarch64 / Go / attach (PID) | PASS | debug build `-gcflags=all=-N -l`, pause+sync+continue, locals, detach keeps target |
 | Linux x64 / Go / launch | NOT_RUN | Delve `input/output error` under amd64 emulation |
 | Linux x64 / Go / attach | P1 | rejected |
 | macOS arm64 / Rust / launch | PASS | lldb-dap debug binary, locals |
-| macOS arm64 / Rust / attach | P1 | rejected |
+| macOS arm64 / Rust / attach | NOT_RUN | PID attach implemented; macOS verification pending |
 | Linux aarch64 / Rust / launch | PASS | lldb-vscode LLVM 14 in container |
+| Linux aarch64 / Rust / attach (PID) | PASS | lldb-dap attach by PID, breakpoint at `attach.rs:5`, locals, detach keeps target |
 | Linux x64 / Rust / launch | NOT_RUN | lldb launch fails under amd64 emulation |
 | Linux x64 / Rust / attach | P1 | rejected |
 | macOS arm64 / Node / launch | PASS | single target; js-debug internal child connection per ADR-001 |
@@ -58,11 +60,11 @@ Command: `npx vitest run` on macOS and Linux aarch64; both 70/70.
 | Suite | Result |
 |---|---|
 | `test/protocol` framing + client | PASS (8) |
-| `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth/retry | PASS (40) |
+| `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth/retry | PASS (42) |
 | `test/integration` mock adapter lifecycle + breakpoint timeout + cleanup retry + stress | PASS (18) |
-| `test/e2e` real adapters | PASS (6) |
+| `test/e2e` real adapters | PASS (8 on Linux; 6 on macOS, PID attach skipped) |
 
-Total: 72 tests, 0 failures on macOS and Linux aarch64.
+Total: 76 tests; macOS 74 pass + 2 skipped, Linux aarch64 76 pass.
 
 ## G2 — real fixtures
 
@@ -74,7 +76,7 @@ Total: 72 tests, 0 failures on macOS and Linux aarch64.
 | Rust launch | `test/e2e/rust.test.ts`: debug binary, breakpoint at `src/main.rs:2`, locals |
 | Node launch | `test/e2e/node.test.ts`: breakpoint at `main.js:2`, locals |
 | Node + TS source map | `test/e2e/node-sourcemap.test.ts`: breakpoint requested at `src/main.ts:7`, stack maps to the TS source |
-| Linux aarch64 all adapters | same six e2e files pass in `pi-dap-linux-arm`; see `docs/linux-container.md` |
+| Linux aarch64 all adapters | eight e2e files pass in `pi-dap-linux-arm`, including Go/Rust PID attach; see `docs/linux-container.md` |
 
 ## G3 — fault and UI coverage
 
@@ -132,4 +134,4 @@ Total: 72 tests, 0 failures on macOS and Linux aarch64.
 
 ## Release status
 
-P0 is acceptable for macOS arm64 only. A cross-platform release requires executing the Linux x64 rows, the real Pi TUI/provider gates (DT21, DT29, DT32, DU01b), and the remaining real Pi/provider gates. G4 is otherwise clean.
+P0 is acceptable for macOS arm64; Linux aarch64 passes the full suite including P1 Go/Rust PID attach. A cross-platform release requires executing the Linux x64 rows, the real Pi TUI/provider gates (DT21, DT29, DT32, DU01b), and the remaining real Pi/provider gates. G4 is otherwise clean.

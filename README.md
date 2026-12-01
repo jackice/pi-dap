@@ -2,7 +2,7 @@
 
 Runtime debugging for Pi via the Debug Adapter Protocol (DAP): launch or attach to a real process, set source breakpoints, step, inspect threads/stack/scopes/variables, evaluate approved expressions, read bounded output, and terminate safely.
 
-P0 scope: Python (debugpy), Go (Delve), Rust (lldb-dap), Node/JavaScript (vscode-js-debug). Java and multi-target/remote debugging are P1. macOS arm64 and Linux x64 are the supported platforms; Windows is not yet supported.
+P0 scope: Python (debugpy), Go (Delve), Rust (lldb-dap), Node/JavaScript (vscode-js-debug). P1 adds Go/Rust PID attach; Java, JS attach and multi-target debugging remain P1. macOS arm64 and Linux are the supported platforms; Windows is not yet supported.
 
 ## Install
 
@@ -86,3 +86,5 @@ The e2e suites require local debuggers:
 | Node | vscode-js-debug built at `.tools/vscode-js-debug/dist/src/dapDebugServer.js` |
 
 Missing toolchains produce NOT_RUN in the acceptance report rather than silent skips.
+
+Go/Rust PID attach requires the target to be built with debug info (`go build -gcflags=all=-N -l`); optimized Go binaries inline the function body and make line breakpoints unplaceable.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- P1: Go and Rust PID attach with target identity + preauthorization; verified on Linux aarch64.
+- PID attach profiles (`pid`) and adapter-specific attach arguments.
+- Debug-build requirement documented for Go (`-gcflags=all=-N -l`).
+
 ## 0.1.0
 
 - Initial P0 implementation: DAP framing/client, session lifecycle, breakpoints, execution control, threads/stack/scopes/variables, bounded evaluate/output, cleanup and authorization.

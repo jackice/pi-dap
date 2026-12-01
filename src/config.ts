@@ -32,8 +32,10 @@ export interface ProcessIdentityConfig {
 export interface AttachProfile {
   request: "attach";
   adapter: AdapterId;
-  host: string;
-  port: number;
+  host?: string;
+  port?: number;
+  /** PID attach；与 host/port 二选一。 */
+  pid?: number;
   /** 受控 attach：目标侧主动连接到 adapter 固定监听端口。 */
   listen?: boolean;
   pathMappings?: RawPathMapping[];
@@ -208,8 +210,13 @@ function parseProfile(name: string, value: unknown, diagnostics: string[]): Prof
       ...(pathMappings === undefined ? {} : { pathMappings }),
     };
   }
-  if (typeof value.host !== "string" || !Number.isInteger(value.port)) {
-    diagnostics.push(`profiles.${name}: attach requires host and port`);
+  const pid = Number.isInteger(value.pid) && (value.pid as number) > 0 ? (value.pid as number) : undefined;
+  if (pid === undefined && (typeof value.host !== "string" || !Number.isInteger(value.port))) {
+    diagnostics.push(`profiles.${name}: attach requires host+port or pid`);
+    return undefined;
+  }
+  if (pid !== undefined && (value.host !== undefined || value.port !== undefined)) {
+    diagnostics.push(`profiles.${name}: attach pid is mutually exclusive with host/port`);
     return undefined;
   }
   const targetIdentity = parseIdentity(value.targetIdentity);
@@ -218,8 +225,7 @@ function parseProfile(name: string, value: unknown, diagnostics: string[]): Prof
   return {
     request: "attach",
     adapter,
-    host: value.host,
-    port: value.port as number,
+    ...(pid === undefined ? { host: value.host as string, port: value.port as number } : { pid }),
     ...(value.listen === true ? { listen: true } : {}),
     ...(pathMappings === undefined ? {} : { pathMappings }),
     ...(targetIdentity === undefined ? {} : { targetIdentity }),

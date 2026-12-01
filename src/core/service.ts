@@ -160,20 +160,32 @@ export class DebugService {
     if (profile === undefined || profile.request !== "attach") {
       return failed("denied", this.state(), "E_AUTH_REQUIRED", ["attach profile is not configured"]);
     }
-    if (profile.adapter !== "python") {
-      return failed("unsupported", this.state(), "E_UNSUPPORTED", [`${profile.adapter} attach is P1 and not part of P0`]);
-    }
-    if (input.adapter !== undefined && normalizeAdapterId(input.adapter) !== profile.adapter) {
-      return failed("error", this.state(), "E_INPUT", ["adapter must match the attach profile"]);
-    }
-    if (profile.host !== "127.0.0.1" && profile.host !== "localhost" && profile.host !== "::1") {
-      return failed("denied", this.state(), "E_AUTH_REQUIRED", ["attach endpoint must be loopback"]);
-    }
-    if (profile.targetIdentity === undefined || profile.connectionRef === undefined) {
-      return failed("denied", this.state(), "E_AUTH_REQUIRED", ["controlled attach requires targetIdentity and connectionRef"]);
-    }
-    if (profile.listen !== true && profile.listenerIdentity === undefined) {
-      return failed("denied", this.state(), "E_AUTH_REQUIRED", ["external attach requires listenerIdentity"]);
+    const pidMode = profile.pid !== undefined;
+    if (pidMode) {
+      if (profile.adapter !== "go" && profile.adapter !== "rust") {
+        return failed("unsupported", this.state(), "E_UNSUPPORTED", [`${profile.adapter} PID attach is not implemented`]);
+      }
+      if (profile.targetIdentity === undefined || profile.targetIdentity.pid !== profile.pid || profile.connectionRef === undefined) {
+        return failed("denied", this.state(), "E_AUTH_REQUIRED", [
+          "PID attach requires targetIdentity matching pid and connectionRef",
+        ]);
+      }
+    } else {
+      if (profile.adapter !== "python") {
+        return failed("unsupported", this.state(), "E_UNSUPPORTED", [`${profile.adapter} endpoint attach is not implemented`]);
+      }
+      if (input.adapter !== undefined && normalizeAdapterId(input.adapter) !== profile.adapter) {
+        return failed("error", this.state(), "E_INPUT", ["adapter must match the attach profile"]);
+      }
+      if (profile.host !== "127.0.0.1" && profile.host !== "localhost" && profile.host !== "::1") {
+        return failed("denied", this.state(), "E_AUTH_REQUIRED", ["attach endpoint must be loopback"]);
+      }
+      if (profile.targetIdentity === undefined || profile.connectionRef === undefined) {
+        return failed("denied", this.state(), "E_AUTH_REQUIRED", ["controlled attach requires targetIdentity and connectionRef"]);
+      }
+      if (profile.listen !== true && profile.listenerIdentity === undefined) {
+        return failed("denied", this.state(), "E_AUTH_REQUIRED", ["external attach requires listenerIdentity"]);
+      }
     }
     const authorized = await this.authorizeAttach(profileName, profile, approval);
     if (!authorized.ok) return failed("denied", this.state(), authorized.code, [authorized.message]);
@@ -187,13 +199,13 @@ export class DebugService {
     const cwdResult = await this.resolveCwd(undefined);
     if (!cwdResult.ok) return failed("denied", this.state(), cwdResult.code, [cwdResult.message]);
 
-    const resolved = await this.options.resolver.resolve("python");
+    const resolved = await this.options.resolver.resolve(profile.adapter);
     if (resolved === undefined || resolved.command.length === 0) {
-      return failed("unavailable", this.state(), "E_ADAPTER", ["no python debug adapter found"]);
+      return failed("unavailable", this.state(), "E_ADAPTER", [`no ${profile.adapter} debug adapter found`]);
     }
-    const descriptor = adapterFor("python");
+    const descriptor = adapterFor(profile.adapter);
     if (descriptor.attachArguments === undefined) {
-      return failed("unsupported", this.state(), "E_UNSUPPORTED", ["python adapter does not support attach"]);
+      return failed("unsupported", this.state(), "E_UNSUPPORTED", [`${profile.adapter} adapter does not support attach`]);
     }
     const generation = ++this.generationValue;
     const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
@@ -201,10 +213,11 @@ export class DebugService {
     if (!connection.ok) return failed("unavailable", this.state(), connection.code, [connection.message]);
     const session = this.createSession(identity, resolved, descriptor, connection.connection, true);
     const attachArgs = descriptor.attachArguments({
-      host: profile.host,
-      port: profile.port,
+      host: profile.host ?? "127.0.0.1",
+      port: profile.port ?? 0,
       pathMappings: mapping.rules ?? [],
       cwd: cwdResult.cwd,
+      ...(profile.pid === undefined ? {} : { pid: profile.pid }),
       ...(profile.listen === true ? { listen: true } : {}),
     });
     const handshake = await session.startAttach(
@@ -530,7 +543,7 @@ export class DebugService {
       return { ok: false, code: "E_IDENTITY", message: "target process identity changed or exited" };
     }
     const listener = profile.listenerIdentity;
-    if (listener === undefined) return { ok: true };
+    if (listener === undefined || profile.port === undefined) return { ok: true };
     const liveListener = await readProcessIdentity(listener.pid);
     if (liveListener === undefined || liveListener.uid !== listener.uid || liveListener.startIdentity !== listener.startIdentity) {
       return { ok: false, code: "E_IDENTITY", message: "listener process identity changed or exited" };

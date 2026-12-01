@@ -41,6 +41,16 @@ ps -o pid,ppid,lstart,command -p <pid>
 
 Do not use blanket `kill` commands. External targets are never signalled by this extension.
 
+## Delve reports "could not find statement" on attach
+
+The target was built optimized. Rebuild with debug info:
+
+```bash
+go build -gcflags="all=-N -l" -o app .
+```
+
+Optimized Go binaries inline small functions, so a source line inside the inlined body has no statement for Delve to place a breakpoint on. Delve launch (`mode: debug`) already applies debug flags; PID attach does not.
+
 ## Rust on macOS reports permission failures
 
 Taskgated/entitlement restrictions can block `lldb-dap` attach or launch in some shells. Run the probe from a normal terminal, record `NOT_RUN` if the OS denies it, and do not mark the path supported.
