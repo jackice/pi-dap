@@ -17,13 +17,15 @@ Profile: adapter `node`, host `127.0.0.1`, port `9229`, targetIdentity/listenerI
 
 `test/integration/multi-target.test.ts` + `test/fixtures/fake-multi-adapter.mjs` validate the registry with two child connections: root sends `startDebugging` for a parent target and a secondary worker; worker threads are namespaced (`[worker] …`), stack/scopes/variables are routed to the worker connection, and cleanup disconnects children first.
 
-## Parent auto-attach / hierarchical multi-target (real js-debug NOT_RUN)
+## Parent auto-attach / hierarchical multi-target (PASS)
 
-Automatic attachment to multiple child processes started by js-debug (`autoAttachChildProcesses`) requires the planned P1 child-target registry:
+`autoAttachChildProcesses: true` now creates real child sessions for forked workers. Root cause found via js-debug trace: the second `startDebugging` request arrives on the **promoted parent child connection**, which had no reverse-request handler; the client replied `unsupported reverse request: startDebugging`. Registering the handler on every child connection fixed it.
+
+The registry provides:
 
 - per-child session identity and thread namespacing,
 - handles bound to a child target,
 - routing continue/step/stack/scopes to the owning child,
 - child-first cleanup and the 4-child/depth-2 limit.
 
-Real js-debug `autoAttachChildProcesses` still did not emit a second `startDebugging` in the fork fixture: the worker pauses in the bootloader `waitForDebugger` and no child session is created. The registry itself is exercised by the fake adapter test, so the remaining gap is the js-debug/bootloader handshake, not thread/handle routing.
+Verified with a real forked worker: worker thread is namespaced (`[worker.js …]`), stack resolves to `worker.js:2`, locals `a=2,b=3`, and cleanup leaves no residual processes.

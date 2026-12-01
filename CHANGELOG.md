@@ -17,6 +17,7 @@
 
 - P1: Go and Rust PID attach with target identity + preauthorization; verified on macOS arm64 and Linux aarch64.
 - P1: Node inspect-endpoint attach with listener identity; verified on macOS arm64 and Linux aarch64, including direct worker/fork inspector endpoints.
+- P1: parent auto-attach multi-target child registry for forked workers (threads, stack, scopes, variables routed per child).
 - PID attach profiles (`pid`) and adapter-specific attach arguments.
 - Debug-build requirement documented for Go (`-gcflags=all=-N -l`).
 

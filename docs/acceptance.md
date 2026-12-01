@@ -47,7 +47,8 @@ This report records what was executed locally. Anything not executed is marked `
 | macOS arm64 / Node / launch | PASS | single target; js-debug internal child connection per ADR-001 |
 | macOS arm64 / Node / attach | PASS | inspect endpoint, listener identity, breakpoint, locals, detach keeps target |
 | macOS arm64 / Node worker attach | PASS | direct forked-worker inspector, breakpoint, locals, detach keeps worker alive |
-| Node child registry | PASS (synthetic) | fake two-child DAP: namespaced threads, per-child stack/variables routing, child-first cleanup; real js-debug auto-attach NOT_RUN |
+| macOS arm64 / Node autoAttach multi-target | PASS | forked worker child session, worker thread `[worker.js …]`, stack `worker.js:2`, locals `a=2,b=3` |
+| Node child registry | PASS | fake two-child DAP + real js-debug autoAttach: namespaced worker threads, per-child stack/variables routing, child-first cleanup |
 | macOS arm64 / Java / launch | PASS | JDT LS + java-debug 0.53.2, Java 25; plain javac, Maven `target/classes`, Gradle `build/classes/java/main`; breakpoint + locals |
 | macOS arm64 / Java / attach | PASS | JDWP loopback endpoint, identity check, breakpoint + locals, detach keeps target |
 | macOS arm64 / Java faults | PASS | missing jdtlsHome/javaDebugPlugin, JDK mismatch, per-workspace data dir, unreachable DAP port PASS |

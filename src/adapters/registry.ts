@@ -167,6 +167,7 @@ export const NODE_ADAPTER: AdapterDescriptor = {
     stopOnEntry: request.stopOnEntry,
     console: "internalConsole",
     sourceMaps: true,
+    autoAttachChildProcesses: true,
     resolveSourceMapLocations: ["**", "!**/node_modules/**"],
   }),
 };

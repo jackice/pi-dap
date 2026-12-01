@@ -159,18 +159,7 @@ export class DebugSession {
     this.endpoint = options.endpoint;
     this.client.onEvent((event) => this.onEvent(event.event, event.body));
     this.client.onClose((error) => this.onTransportClose(error));
-    this.client.registerReverseHandler("startDebugging", (request) => {
-      // vscode-js-debug 单目标 launch 仍以 startDebugging 建立内部子会话；
-      // 仅接受同一 adapter 的 pwa-* 子目标，并把该子连接作为当前单根目标使用。
-      if (this.descriptor.id !== "node") throw new Error("startDebugging is not supported for this adapter");
-      const args = isObject(request.arguments) ? request.arguments : {};
-      const configuration = isObject(args.configuration) ? args.configuration : {};
-      if (typeof configuration.type !== "string" || !configuration.type.startsWith("pwa-")) {
-        throw new Error("startDebugging configuration is not a pwa-node target");
-      }
-      void this.startChild(configuration, args.request === "attach" ? "attach" : "launch");
-      return {};
-    });
+    this.client.registerReverseHandler("startDebugging", (request) => this.onStartDebuggingRequest(request));
   }
 
   get state(): State {
@@ -747,6 +736,17 @@ export class DebugSession {
     return this.rootClient.request<T>(command, args, options);
   }
 
+  private onStartDebuggingRequest(request: { arguments?: unknown }): Record<string, never> {
+    if (this.descriptor.id !== "node") throw new Error("startDebugging is not supported for this adapter");
+    const args = isObject(request.arguments) ? request.arguments : {};
+    const configuration = isObject(args.configuration) ? args.configuration : {};
+    if (typeof configuration.type !== "string" || !configuration.type.startsWith("pwa-")) {
+      throw new Error("startDebugging configuration is not a pwa-node target");
+    }
+    void this.startChild(configuration, args.request === "attach" ? "attach" : "launch");
+    return {};
+  }
+
   private async startChild(configuration: Record<string, unknown>, mode: "launch" | "attach"): Promise<void> {
     if (this.endpoint === undefined) throw new Error("child session requires a TCP adapter endpoint");
     if (this.children.size >= 4) throw new Error("child target limit is 4");
@@ -762,6 +762,7 @@ export class DebugSession {
         socket.end();
         socket.destroy();
       }));
+      child.registerReverseHandler("startDebugging", (request) => this.onStartDebuggingRequest(request));
       const initialized = Promise.withResolvers<void>();
       const onInitialized = (): void => initialized.resolve();
       this.events.once("initialized", onInitialized);
