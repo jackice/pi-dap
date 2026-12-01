@@ -98,7 +98,7 @@ Total: 70 tests, 0 failures.
 | DT29 compaction/resume replay | NOT_RUN | requires real Pi session |
 | DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
 | DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
-| DT32 bridge load order | PARTIAL | SDK loader accepts both extension orders with zero errors; live TUI session/reconcile behavior not exercised |
+| DT32 bridge load order | PARTIAL | SDK loader accepts both orders with zero errors; real Pi 1.7.0 startup loads the host extension without errors; live TUI reconcile/session switch not exercised |
 | U01–U08 | PARTIAL | pi-ui DebugView unit suite + renderer fallback/rich tests PASS; real PTY/provider compaction probes NOT_RUN |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
 | DU01b | NOT_RUN | real PTY card verification not executed |
