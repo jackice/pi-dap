@@ -68,7 +68,7 @@ Command: `npx vitest run` on macOS and Linux aarch64; both 70/70.
 | `test/integration` mock adapter lifecycle + breakpoint timeout + cleanup retry + stress | PASS (18) |
 | `test/e2e` real adapters | PASS (9 on Linux; 12 on macOS incl. Java launch/attach, Maven/Gradle, Java faults) |
 
-Total: 85 tests; macOS 83 pass + 2 skipped, Linux aarch64 sees Java tests skipped (JDT LS not installed).
+Total: 87 tests; macOS 85 pass + 2 skipped, Linux aarch64 sees Java tests skipped (JDT LS not installed).
 
 ## G2 — real fixtures
 
@@ -117,7 +117,7 @@ Total: 85 tests; macOS 83 pass + 2 skipped, Linux aarch64 sees Java tests skippe
 | U01–U08 | PARTIAL | DebugView suite/fallback/rich PASS; real faux + OpenAI payloads hide `details`; U06 1000 render/discard retained spread 0 MiB; U07 warm p95 0.000 ms; OpenAI/Anthropic/Responses serializers hide `details`; compaction and PTY probes NOT_RUN |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
 | DU01b | PARTIAL | real tmux PTY: launch/status/threads/stack/scopes/variables/set_breakpoint/continue/terminate cards via real debugpy; stopped/attach/non-empty output NOT_RUN |
-| DU02/DU03 | PARTIAL | immutable details, no live runtime, 1000-card DebugView heap retention 0 MiB; PTY cards PASS; provider-flood/1000-history PTY NOT_RUN |
+| DU02/DU03 | PARTIAL | 1000 stored details snapshots immutable and bounded; 1000-card DebugView heap retention 0 MiB; no live runtime; provider-flood/1000-history PTY NOT_RUN |
 
 ## G4 — packaging
 
