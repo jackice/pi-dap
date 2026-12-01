@@ -1,6 +1,6 @@
 # Acceptance report — P0 (2026-12-01)
 
-Environment: macOS 26.7.3 (Darwin 25.6.0) arm64, Node v25.9.0, Pi SDK 1.7.0; plus a native Linux aarch64 Debian 12 container (Node 22.23.5, Python 3.11.2, Go 1.25.5, LLVM 14, rustc 1.63.0).
+Environment: macOS 26.7.3 (Darwin 25.6.0) arm64, Node v25.9.0, Pi SDK 1.7.0; a native Linux aarch64 Debian 12 container (Node 22.23.5, Python 3.11.2, Go 1.25.5, LLVM 14, rustc 1.63.0); and a native Linux x64 Ubuntu 24.04.3 host (Node 22.23.5, Python 3.12.3, Go 1.25.5, Delve 1.27.2, LLVM 18 lldb-dap, rustc 1.75.0, JDK 25.0.5.1).
 
 This report records what was executed locally. Anything not executed is marked `NOT_RUN`; no silent skips.
 
@@ -20,7 +20,7 @@ This report records what was executed locally. Anything not executed is marked `
 | Java / JDK | NOT_RUN | P1, JDK 17 present but the P1 bridge is out of P0 scope |
 | Windows | NOT_RUN | P2 |
 | Linux aarch64 (container) | PASS | native arm64 Debian 12, privileged + init; full suite 88 passed + 2 skipped, incl. Java launch/attach |
-| Linux x64 | NOT_RUN | `pi-lsp-linux` amd64 image runs under emulation; Delve/lldb ptrace fails there |
+| Linux x64 | PASS | native Ubuntu 24.04.3 x86_64 host; full suite 88 passed + 2 skipped, incl. Java launch/attach/faults and Go/Rust/Python/Node |
 
 ### Adapter matrix (16 candidate rows)
 
@@ -29,20 +29,20 @@ This report records what was executed locally. Anything not executed is marked `
 | macOS arm64 / Python / launch | PASS | real debugpy fixture, breakpoint + locals + evaluate |
 | macOS arm64 / Python / attach | PASS | controlled reverse connect (`listen: true`), target identity + connectionRef, detach leaves target alive |
 | Linux aarch64 / Python / launch | PASS | real debugpy fixture in container |
-| Linux x64 / Python / launch | NOT_RUN | amd64 emulation only |
+| Linux x64 / Python / launch | PASS | native x64 host, debugpy 1.8.22 fixture |
 | Linux aarch64 / Python / attach | PASS | controlled reverse connect in container |
-| Linux x64 / Python / attach | NOT_RUN | amd64 emulation only |
+| Linux x64 / Python / attach | PASS | native x64 host, reverse connect + detach keeps target |
 | macOS arm64 / Go / launch | PASS | package-directory launch, goroutine stack, locals |
 | macOS arm64 / Go / attach (PID) | PASS | debug build, Delve PID attach, breakpoint, locals, detach keeps target |
 | Linux aarch64 / Go / launch | PASS | docker with `--privileged --init`, Delve 1.27.2 |
 | Linux aarch64 / Go / attach (PID) | PASS | debug build `-gcflags=all=-N -l`, pause+sync+continue, locals, detach keeps target |
-| Linux x64 / Go / launch | NOT_RUN | Delve `input/output error` under amd64 emulation |
+| Linux x64 / Go / launch | PASS | native x64 host, Delve 1.27.2, breakpoint + locals |
 | Linux x64 / Go / attach | P1 | rejected |
 | macOS arm64 / Rust / launch | PASS | lldb-dap debug binary, locals |
 | macOS arm64 / Rust / attach (PID) | PASS | Xcode lldb-dap PID attach, breakpoint, locals, detach keeps target |
 | Linux aarch64 / Rust / launch | PASS | lldb-vscode LLVM 14 in container |
 | Linux aarch64 / Rust / attach (PID) | PASS | lldb-dap attach by PID, breakpoint at `attach.rs:5`, locals, detach keeps target |
-| Linux x64 / Rust / launch | NOT_RUN | lldb launch fails under amd64 emulation |
+| Linux x64 / Rust / launch | PASS | native x64 host, lldb-dap LLVM 18, breakpoint + locals |
 | Linux x64 / Rust / attach | P1 | rejected |
 | macOS arm64 / Node / launch | PASS | single target; js-debug internal child connection per ADR-001 |
 | macOS arm64 / Node / attach | PASS | inspect endpoint, listener identity, breakpoint, locals, detach keeps target |
@@ -53,25 +53,32 @@ This report records what was executed locally. Anything not executed is marked `
 | macOS arm64 / Java / attach | PASS | JDWP loopback endpoint, identity check, breakpoint + locals, detach keeps target |
 | macOS arm64 / Java faults | PASS | missing jdtlsHome/javaDebugPlugin, JDK mismatch, per-workspace data dir, unreachable DAP port PASS |
 | macOS arm64 / Node / TS source map | PASS | compiled fixture, breakpoint maps back to `src/main.ts:7` |
+| Linux x64 / Java / launch | PASS | JDT LS + java-debug 0.53.2, JDK 25.0.5.1; breakpoint + locals |
+| Linux x64 / Java / attach | PASS | JDWP loopback, identity check, detach keeps target |
+| Linux x64 / Java faults | PASS | missing plugin/JDT LS, JDK mismatch, data-dir isolation |
 | Linux aarch64 / Node / launch | PASS | js-debug 1.140.0 built in container |
 | Linux aarch64 / Node / attach | PASS | inspect endpoint attach, identity check, breakpoint, locals |
 | Linux aarch64 / Node / TS source map | PASS | compiled fixture maps to `src/main.ts:7` |
-| Linux x64 / Node / launch | NOT_RUN | amd64 emulation only |
+| Linux x64 / Node / launch | PASS | js-debug 1.140.0 bundle, breakpoint + locals |
+| Linux x64 / Node / attach | PASS | inspect endpoint attach, identity check, detach keeps target |
+| Linux x64 / Node / TS source map | PASS | breakpoint maps to `src/main.ts:7` |
+| Linux x64 / Node worker attach | PASS | forked-worker inspector, breakpoint + locals |
+| Linux x64 / Node autoAttach multi-target | PASS | real js-debug autoAttach, worker child routing |
 
-macOS arm64 and Linux aarch64 rows are PASS, including Go/Rust PID attach. Linux x64 is still NOT_RUN; the available amd64 container is emulated on an arm64 host and cannot run ptrace-based adapters.
+macOS arm64, Linux aarch64, and Linux x64 rows are PASS, including Go/Rust PID attach. The earlier Linux x64 emulation failures were host-emulation limits; a native Ubuntu 24.04 x86_64 host passes the same suite.
 
 ## G1 — unit / protocol / mock
 
-Command: `npx vitest run` on macOS and Linux aarch64; both 70/70.
+Command: `npx vitest run` on macOS arm64, Linux aarch64, and native Linux x64; all three report 88 passed + 2 skipped.
 
 | Suite | Result |
 |---|---|
 | `test/protocol` framing + client | PASS (8) |
 | `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth/retry | PASS (42) |
 | `test/integration` mock adapter lifecycle + breakpoint timeout + cleanup retry + stress | PASS (18) |
-| `test/e2e` real adapters | PASS (9 on Linux; 13 on macOS incl. Java launch/attach, Maven/Gradle, Java faults, Node worker) |
+| `test/e2e` real adapters | PASS on all three platforms, incl. Java launch/attach/faults, Node worker/autoAttach, TS source maps; Maven/Gradle build-tool cases 2 skipped on Linux x64 |
 
-Total: 87 tests; macOS 85 pass + 2 skipped, Linux aarch64 sees Java tests skipped (JDT LS not installed).
+Total: 90 tests; 88 pass + 2 skipped (Maven/Gradle build-tool fixtures).
 
 ## G2 — real fixtures
 
@@ -85,6 +92,7 @@ Total: 87 tests; macOS 85 pass + 2 skipped, Linux aarch64 sees Java tests skippe
 | Node + TS source map | `test/e2e/node-sourcemap.test.ts`: breakpoint requested at `src/main.ts:7`, stack maps to the TS source |
 | Java launch/attach | plain javac, Maven and Gradle launches; JDWP attach; data-dir isolation; missing plugin and JDK mismatch PASS; port-conflict NOT_RUN |
 | Linux aarch64 all adapters | eight e2e files pass in `pi-dap-linux-arm`, including Go/Rust PID attach; see `docs/linux-container.md` |
+| Linux x64 all adapters | native Ubuntu 24.04 host, JDK 25 + JDT LS, Go/Delve, Rust/lldb-dap, Python/debugpy, Node/js-debug; full suite 88 passed + 2 skipped |
 
 ## G3 — fault and UI coverage
 
@@ -142,4 +150,4 @@ Total: 87 tests; macOS 85 pass + 2 skipped, Linux aarch64 sees Java tests skippe
 
 ## Release status
 
-P0 is acceptable for macOS arm64; Linux aarch64 passes the full suite including P1 Go/Rust PID attach. A cross-platform release requires executing the Linux x64 rows, the real Pi TUI/provider gates (DT21, DT29, DT32, DU01b), and the remaining real Pi/provider gates. G4 is otherwise clean.
+P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. A cross-platform release still requires the real Pi TUI/provider gates (DT21, DT29, DT32, DU01b) and the remaining real Pi/provider gates. G4 is otherwise clean.

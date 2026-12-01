@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+- Linux x64 verified on a native Ubuntu 24.04 host: full suite 88 passed + 2 skipped.
+- Java launch/JDWP attach/faults, Go/Delve, Rust/lldb-dap, Python/debugpy, and Node/js-debug all pass on Linux x64.
+
 ## 0.4.1
 
 - Linux aarch64 Java launch/attach verified with JDK 25 + JDT LS + java-debug.
