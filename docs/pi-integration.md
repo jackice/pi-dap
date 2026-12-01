@@ -79,3 +79,21 @@ PI_CODING_AGENT_DIR=/tmp/pi-dap-agent PI_FAKE_ANTHROPIC_BASE=http://127.0.0.1:18
 ```
 
 Observed: tools `["debug"]`; the tool result is serialized as `{"type":"tool_result","content":"status — …","is_error":false}` with no `details` and no handles. Responses API remains NOT_RUN.
+
+## Real OpenAI Responses payload
+
+`test/pi/fake-responses-server.mjs` implements Responses SSE (`response.created`, `function_call`, `function_call_arguments`, `response.completed`). `test/pi/fake-responses-provider.mjs` registers it as `openai-responses`.
+
+```bash
+PI_DAP_HTTP_CAPTURE=/tmp/pi-dap-responses.jsonl PI_DAP_HTTP_PORT=18997 \
+  node test/pi/fake-responses-server.mjs &
+PI_CODING_AGENT_DIR=/tmp/pi-dap-agent PI_FAKE_RESPONSES_BASE=http://127.0.0.1:18997/v1 \
+  pi --no-extensions \
+    -e test/pi/fake-responses-provider.mjs \
+    -e ../dotfiles/pi/.pi/agent/extensions/dap-host-policy.ts \
+    -e dist/index.js \
+    --provider fake-responses --model fake-1 --approve --no-builtin-tools --dap \
+    -p "run debug status"
+```
+
+Observed: tools `["debug"]`; the tool result is serialized as `{"type":"function_call_output","call_id":"…","output":"status — …"}` with no `details` or handles.

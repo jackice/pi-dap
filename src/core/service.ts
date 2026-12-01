@@ -5,7 +5,7 @@ import { adapterFor, detectAdapter, normalizeAdapterId, type AdapterDescriptor, 
 import type { AdapterResolver, ResolvedAdapter } from "../adapters/resolve.js";
 import { establishConnection, type EstablishedConnection } from "../adapters/transport.js";
 import { readLoopbackListeners, readProcessIdentity } from "../platform/process.js";
-import { startJdtls } from "../platform/jdtls.js";
+import { startJdtls, type JdtlsOptions, type JdtlsResult } from "../platform/jdtls.js";
 import { connectLoopback } from "../platform/socket.js";
 import { DapClient, streamsTransport } from "../protocol/client.js";
 import {
@@ -35,6 +35,8 @@ export interface ServiceOptions {
   generationStart?: number;
   /** 测试/宿主注入点：替换会话构造，不改变业务行为。 */
   createSession?: (options: ConstructorParameters<typeof DebugSession>[0]) => DebugSession;
+  /** 测试/宿主注入点：替换 JDT LS 启动。 */
+  startJdtls?: (options: JdtlsOptions) => Promise<JdtlsResult>;
 }
 
 export interface Residue {
@@ -170,7 +172,7 @@ export class DebugService {
     if (!mapping.ok) return failed("denied", this.state(), mapping.code, [mapping.message]);
     const breakpoints = await this.resolveBreakpoints(input.breakpoints);
     if (!breakpoints.ok) return failed(breakpoints.status, this.state(), breakpoints.code, [breakpoints.message]);
-    const jdtls = await startJdtls({
+    const jdtls = await (this.options.startJdtls ?? startJdtls)({
       root: this.options.root,
       agentDir: this.options.agentDir,
       config: this.options.config.java,
@@ -324,7 +326,7 @@ export class DebugService {
     if (this.options.config.java?.jdtlsHome === undefined || this.options.config.java?.javaDebugPlugin === undefined) {
       return failed("unavailable", this.state(), "E_JDTLS", ["java.jdtlsHome and java.javaDebugPlugin must be configured"]);
     }
-    const jdtls = await startJdtls({
+    const jdtls = await (this.options.startJdtls ?? startJdtls)({
       root: this.options.root,
       agentDir: this.options.agentDir,
       config: this.options.config.java,

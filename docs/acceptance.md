@@ -48,7 +48,7 @@ This report records what was executed locally. Anything not executed is marked `
 | macOS arm64 / Node / attach | PASS | inspect endpoint, listener identity, breakpoint, locals, detach keeps target |
 | macOS arm64 / Java / launch | PASS | JDT LS + java-debug 0.53.2, Java 25; plain javac, Maven `target/classes`, Gradle `build/classes/java/main`; breakpoint + locals |
 | macOS arm64 / Java / attach | PASS | JDWP loopback endpoint, identity check, breakpoint + locals, detach keeps target |
-| macOS arm64 / Java faults | PARTIAL | missing jdtlsHome/javaDebugPlugin, JDK mismatch, per-workspace data dir PASS; port conflict NOT_RUN |
+| macOS arm64 / Java faults | PASS | missing jdtlsHome/javaDebugPlugin, JDK mismatch, per-workspace data dir, unreachable DAP port PASS |
 | macOS arm64 / Node / TS source map | PASS | compiled fixture, breakpoint maps back to `src/main.ts:7` |
 | Linux aarch64 / Node / launch | PASS | js-debug 1.140.0 built in container |
 | Linux aarch64 / Node / attach | PASS | inspect endpoint attach, identity check, breakpoint, locals |
@@ -68,7 +68,7 @@ Command: `npx vitest run` on macOS and Linux aarch64; both 70/70.
 | `test/integration` mock adapter lifecycle + breakpoint timeout + cleanup retry + stress | PASS (18) |
 | `test/e2e` real adapters | PASS (9 on Linux; 12 on macOS incl. Java launch/attach, Maven/Gradle, Java faults) |
 
-Total: 84 tests; macOS 82 pass + 2 skipped, Linux aarch64 sees Java tests skipped (JDT LS not installed).
+Total: 85 tests; macOS 83 pass + 2 skipped, Linux aarch64 sees Java tests skipped (JDT LS not installed).
 
 ## G2 — real fixtures
 
@@ -114,7 +114,7 @@ Total: 84 tests; macOS 82 pass + 2 skipped, Linux aarch64 sees Java tests skippe
 | DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
 | DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
 | DT32 bridge load order | PARTIAL | real Pi 1.7.0: both load orders declare `debug` only when enabled; no-bridge and no-`--dap` stay hidden; `/dap` command, role switch, reload NOT_RUN |
-| U01–U08 | PARTIAL | DebugView suite/fallback/rich PASS; real faux + OpenAI payloads hide `details`; U06 1000 render/discard retained spread 0 MiB; U07 warm p95 0.000 ms; OpenAI + Anthropic serializers hide `details`; Responses API, compaction and PTY probes NOT_RUN |
+| U01–U08 | PARTIAL | DebugView suite/fallback/rich PASS; real faux + OpenAI payloads hide `details`; U06 1000 render/discard retained spread 0 MiB; U07 warm p95 0.000 ms; OpenAI/Anthropic/Responses serializers hide `details`; compaction and PTY probes NOT_RUN |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
 | DU01b | PARTIAL | real tmux PTY: launch/status/threads/stack/scopes/variables/set_breakpoint/continue/terminate cards via real debugpy; stopped/attach/non-empty output NOT_RUN |
 | DU02/DU03 | PARTIAL | immutable details, no live runtime, 1000-card DebugView heap retention 0 MiB; PTY cards PASS; provider-flood/1000-history PTY NOT_RUN |
