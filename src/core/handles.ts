@@ -10,6 +10,7 @@ interface HandleRecord {
   binding: SessionIdentity;
   stopEpoch: number;
   referenceRevision: number;
+  targetId?: string;
 }
 
 export type HandleResolution =
@@ -58,6 +59,7 @@ export class HandleStore {
     rawReference: number,
     binding: SessionIdentity,
     rawFrameId?: number,
+    targetId?: string,
   ): string | undefined {
     if (this.countInEpoch >= MAX_HANDLES_PER_STOP) {
       this.overflowed = true;
@@ -69,6 +71,7 @@ export class HandleStore {
       rawReference,
       ...(rawFrameId === undefined ? {} : { rawFrameId }),
       binding,
+      ...(targetId === undefined ? {} : { targetId }),
       stopEpoch: this.epoch,
       referenceRevision: this.revision,
     });
