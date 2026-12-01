@@ -107,10 +107,10 @@ Total: 72 tests, 0 failures on macOS and Linux aarch64.
 | DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
 | DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
 | DT32 bridge load order | PARTIAL | real Pi 1.7.0: both load orders declare `debug` only when enabled; no-bridge and no-`--dap` stay hidden; `/dap` command, role switch, reload NOT_RUN |
-| U01–U08 | PARTIAL | pi-ui DebugView suite + renderer fallback/rich PASS; real Pi faux and OpenAI-compatible payloads show `debug` only when enabled and no `details`; Anthropic/Responses serializers, compaction and PTY probes NOT_RUN; U07 warm DebugView renders 0.000 ms p95 |
+| U01–U08 | PARTIAL | DebugView suite/fallback/rich PASS; real faux + OpenAI payloads hide `details`; U06 1000 render/discard retained spread 0 MiB; U07 warm p95 0.000 ms; Anthropic/Responses and compaction probes NOT_RUN |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
 | DU01b | PARTIAL | real tmux PTY: launch/status/threads/stack/scopes/variables/set_breakpoint/continue/terminate cards via real debugpy; stopped/attach/non-empty output NOT_RUN |
-| DU02/DU03 | PARTIAL | immutable details and no live runtime in View; PTY history cards through real renderer PASS; flood/1000-card stress NOT_RUN |
+| DU02/DU03 | PARTIAL | immutable details, no live runtime, 1000-card DebugView heap retention 0 MiB; PTY cards PASS; provider-flood/1000-history PTY NOT_RUN |
 
 ## G4 — packaging
 
@@ -123,7 +123,7 @@ Total: 72 tests, 0 failures on macOS and Linux aarch64.
 | clean install of `jackice-pi-dap-0.1.0.tgz` with Pi SDK 1.7.0 + typebox | PASS, root import exposes `createDapExtension`, `DebugService`, `DebugPolicy`, `DEBUG_PARAMETERS` |
 | no `@earendil-works/pi-tui` import or dependency | PASS (`grep` over `src`, `dist`, `package.json`) |
 | pi-ui 0.9.3 tarball + `views/debug` | PASS, `DEBUG_VIEW_API_VERSION === 1`, rich render OK |
-| performance bench | PASS: warm forward p95 0.06 ms (200 samples), adapter spawn p95 0.78 ms (10 samples), DebugView 1000 warm renders at 80/120 cols p95 0.000 ms (cached) |
+| performance bench | PASS: warm forward p95 0.06 ms (200 samples), adapter spawn p95 0.78 ms (10 samples), DebugView 1000 warm renders at 80/120 cols p95 0.000 ms, 1000-card heap retained spread 0 MiB |
 
 ## Known deviations requiring approval
 
