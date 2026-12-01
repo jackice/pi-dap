@@ -37,6 +37,7 @@ export interface SessionOptions {
   endpoint?: { host: string; port: number };
   startupTimeoutMs: number;
   controlStopTimeoutMs?: number;
+  requestTimeoutMs?: number;
   externalTarget?: boolean;
   connectionRef?: string;
 }
@@ -94,6 +95,7 @@ export class DebugSession {
   private readonly processHandle: ManagedProcess | undefined;
   private readonly startupTimeoutMs: number;
   private readonly controlStopTimeoutMs: number;
+  private readonly requestTimeoutMs: number;
   private readonly events = new EventEmitter<SessionEvents>();
   private stateValue: State = "starting";
   private eventSeq = 0;
@@ -125,6 +127,7 @@ export class DebugSession {
       Math.max(options.controlStopTimeoutMs ?? DEFAULT_CONTROL_STOP_TIMEOUT_MS, 1_000),
       MAX_CONTROL_STOP_TIMEOUT_MS,
     );
+    this.requestTimeoutMs = options.requestTimeoutMs ?? 10_000;
     this.externalTarget = options.externalTarget === true;
     this.connectionRef = options.connectionRef;
     this.endpoint = options.endpoint;
@@ -344,7 +347,7 @@ export class DebugSession {
         breakpoints: breakpoints.map((line) => ({ line })),
         sourceModified: this.sourceChanged,
       },
-      { timeoutMs: 10_000 },
+      { timeoutMs: this.requestTimeoutMs },
     );
     const raw = Array.isArray(body?.breakpoints) ? body.breakpoints : [];
     const mapped: BreakpointInfo[] = raw.slice(0, breakpoints.length).map((entry, index) => {

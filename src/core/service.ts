@@ -327,6 +327,9 @@ export class DebugService {
         retry.dispose();
         return ok("terminated", cleanup);
       }
+      if (this.residueValue !== undefined) {
+        return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", this.residueValue.result.residual);
+      }
       return ok("terminated", {
         session: "released",
         adapter: "released",

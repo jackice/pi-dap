@@ -6,6 +6,7 @@ import { AdapterResolver } from "../../src/adapters/resolve.js";
 import type { DapConfig, Preauthorization } from "../../src/config.js";
 import { DebugPolicy } from "../../src/core/policy.js";
 import { DebugService } from "../../src/core/service.js";
+import { readProcessIdentity } from "../../src/platform/process.js";
 import type { ProcessIdentityConfig } from "../../src/config.js";
 
 async function root(): Promise<string> {
@@ -101,6 +102,62 @@ describe("service authorization", () => {
     const result = await service(dir, config).attach({ action: "attach", profile: "target" }, { mode: "preauthorized" });
     expect(result.status).toBe("denied");
     expect(result.code).toBe("E_IDENTITY");
+  });
+
+  it("rejects PID reuse with a changed start identity or uid", async () => {
+    const dir = await root();
+    const actual = await readProcessIdentity(process.pid);
+    expect(actual).toBeDefined();
+    for (const candidate of [
+      { ...actual!, startIdentity: `${actual!.startIdentity}-mutated` },
+      { ...actual!, uid: actual!.uid + 1 },
+    ]) {
+      const config = attachConfig({
+        profiles: {
+          target: {
+            request: "attach",
+            adapter: "python",
+            host: "127.0.0.1",
+            port: 1,
+            listen: true,
+            targetIdentity: candidate,
+            connectionRef: "ref",
+          },
+        },
+        preauthorizations: [
+          {
+            action: "attach",
+            workspaceRoot: dir,
+            profile: "target",
+            expiresAt: new Date(Date.now() + 60_000).toISOString(),
+            targetIdentity: candidate,
+            connectionRef: "ref",
+          },
+        ],
+      });
+      const result = await service(dir, config).attach({ action: "attach", profile: "target" }, { mode: "preauthorized" });
+      expect(result.status).toBe("denied");
+      expect(result.code).toBe("E_IDENTITY");
+    }
+  });
+
+  it("keeps the cleanup_failed gate until evidence is resolved", async () => {
+    const dir = await root();
+    const svc = service(dir, {});
+    (svc as unknown as { residueValue: unknown }).residueValue = {
+      sessionId: "s",
+      adapter: "python",
+      state: "cleanup_failed",
+      result: { session: "released", adapter: "failed", target: "failed", residual: ["adapter still alive"] },
+    };
+    const blocked = await svc.launch({ action: "launch", adapter: "python", program: join(dir, "main.py") });
+    expect(blocked.status).toBe("error");
+    expect(blocked.code).toBe("E_CLEANUP_FAILED");
+    const terminate = await svc.terminate();
+    expect(terminate.status).toBe("error");
+    expect(terminate.code).toBe("E_CLEANUP_FAILED");
+    const stillBlocked = await svc.launch({ action: "launch", adapter: "python", program: join(dir, "main.py") });
+    expect(stillBlocked.code).toBe("E_CLEANUP_FAILED");
   });
 
   it("blocks P1 attach adapters and non-loopback endpoints", async () => {

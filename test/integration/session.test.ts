@@ -18,7 +18,7 @@ async function workspace(): Promise<string> {
   return root;
 }
 
-async function createSession(mode = "normal"): Promise<{ session: DebugSession; root: string }> {
+async function createSession(mode = "normal", requestTimeoutMs?: number): Promise<{ session: DebugSession; root: string }> {
   const root = await workspace();
   const resolved: ResolvedAdapter = {
     id: "python",
@@ -34,6 +34,7 @@ async function createSession(mode = "normal"): Promise<{ session: DebugSession; 
     client: connection.connection.client,
     ...(connection.connection.process === undefined ? {} : { process: connection.connection.process }),
     startupTimeoutMs: 10_000,
+    ...(requestTimeoutMs === undefined ? {} : { requestTimeoutMs }),
   });
   return { session, root };
 }
@@ -249,6 +250,47 @@ describe("DebugSession control and queries", () => {
     }
   });
 
+  it("marks timed-out breakpoint calls unknown and resends the full set on sync", async () => {
+    const { session, root } = await createSession("breakpoint-timeout", 200);
+    try {
+      const launched = await session.startLaunch({
+        program: join(root, "main.py"),
+        args: [],
+        cwd: root,
+        stopOnEntry: true,
+        breakpoints: {},
+      });
+      expect(launched.status).toBe("ok");
+      const file = join(root, "main.py");
+      const timedOut = await session.setBreakpoint(file, 11);
+      expect(timedOut.code).toBe("E_BREAKPOINT");
+      expect(session.breakpoints.confirmedFor(file)?.state).toBe("unknown");
+      const synced = await session.syncBreakpoints(file);
+      expect(synced.status).toBe("ok");
+      expect(session.breakpoints.confirmedFor(file)?.state).toBe("confirmed");
+      const cleared = await session.removeBreakpoint(file, 11);
+      expect(cleared.status).toBe("ok");
+      const wire = session.output.read(0, 64 * 1024).chunks.map((chunk) => chunk.text).join("");
+      expect(wire).toContain("setBreakpoints:[11]");
+      expect(wire).toContain("setBreakpoints:[]");
+    } finally {
+      await cleanup(session);
+    }
+  });
+
+  it("shares one cleanup between concurrent terminate requests", async () => {
+    const { session, root } = await createSession();
+    await launch(session, root);
+    const first = session.requestCleanup("first");
+    const second = session.requestCleanup("second");
+    expect(first).toBe(second);
+    const [a, b] = await Promise.all([first, second]);
+    expect(a).toBe(b);
+    expect(a.residual).toEqual([]);
+    expect(session.state).toBe("terminated");
+    session.dispose();
+  });
+
   it("leaves unverified breakpoints unmarked", async () => {
     const { session, root } = await createSession("unverified");
     try {
@@ -282,6 +324,45 @@ async function waitUntil(predicate: () => boolean, timeoutMs: number): Promise<v
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+describe("DebugSession cleanup retry", () => {
+  it("can complete a bounded retry after cleanup_failed", async () => {
+    const { session, root } = await createSession();
+    await launch(session, root);
+    const real = (session as unknown as { processHandle?: { pid: number } }).processHandle;
+    let alive = true;
+    let failSignals = true;
+    const stub = {
+      pid: real?.pid ?? 999_999,
+      hasExited: false,
+      stderrTail: "",
+      isGroupAlive: () => alive,
+      signalGroup: () => {
+        if (failSignals) return false;
+        alive = false;
+        return true;
+      },
+      waitExit: async () => undefined,
+      child: { stdin: null, stdout: null, stderr: null },
+    };
+    (session as unknown as { processHandle: typeof stub }).processHandle = stub;
+    const first = await session.requestCleanup("first attempt");
+    expect(first.residual.length).toBeGreaterThan(0);
+    expect(session.state).toBe("cleanup_failed");
+    failSignals = false;
+    const retry = await session.retryCleanup("retry");
+    expect(retry.residual).toEqual([]);
+    expect(session.state).toBe("terminated");
+    if (real !== undefined) {
+      try {
+        process.kill(-real.pid, "SIGKILL");
+      } catch {
+        // 真实进程可能已由 adapter 自行退出。
+      }
+    }
+    session.dispose();
+  });
+});
 
 describe("DebugSession cleanup failure", () => {
   it("reports cleanup_failed when an owned process cannot be confirmed reaped", async () => {

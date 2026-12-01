@@ -15,6 +15,7 @@ const state = {
   pendingLaunch: undefined,
   program: programArg?.slice("--program=".length),
   breakpoints: [],
+  breakpointAttempts: 0,
   terminated: false,
 };
 let write;
@@ -74,7 +75,9 @@ const handlers = {
   setBreakpoints(request) {
     const requested = Array.isArray(request.arguments?.breakpoints) ? request.arguments.breakpoints : [];
     state.breakpoints = requested.map((entry) => entry.line);
+    state.breakpointAttempts += 1;
     emit("output", { category: "telemetry", output: `setBreakpoints:[${state.breakpoints.join(",")}]\n` });
+    if (mode === "breakpoint-timeout" && state.breakpointAttempts === 1) return "defer";
     respond(request, {
       breakpoints: requested.map((entry) => ({
         verified: mode !== "unverified",
