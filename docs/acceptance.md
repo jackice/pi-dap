@@ -48,6 +48,7 @@ This report records what was executed locally. Anything not executed is marked `
 | macOS arm64 / Node / attach | PASS | inspect endpoint, listener identity, breakpoint, locals, detach keeps target |
 | macOS arm64 / Java / launch | PASS | JDT LS + java-debug 0.53.2, Java 25; plain javac, Maven `target/classes`, Gradle `build/classes/java/main`; breakpoint + locals |
 | macOS arm64 / Java / attach | PASS | JDWP loopback endpoint, identity check, breakpoint + locals, detach keeps target |
+| macOS arm64 / Java faults | PARTIAL | missing jdtlsHome/javaDebugPlugin, JDK mismatch, per-workspace data dir PASS; port conflict NOT_RUN |
 | macOS arm64 / Node / TS source map | PASS | compiled fixture, breakpoint maps back to `src/main.ts:7` |
 | Linux aarch64 / Node / launch | PASS | js-debug 1.140.0 built in container |
 | Linux aarch64 / Node / attach | PASS | inspect endpoint attach, identity check, breakpoint, locals |
@@ -65,9 +66,9 @@ Command: `npx vitest run` on macOS and Linux aarch64; both 70/70.
 | `test/protocol` framing + client | PASS (8) |
 | `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth/retry | PASS (42) |
 | `test/integration` mock adapter lifecycle + breakpoint timeout + cleanup retry + stress | PASS (18) |
-| `test/e2e` real adapters | PASS (9 on Linux; 11 on macOS incl. Java launch/attach + Maven/Gradle) |
+| `test/e2e` real adapters | PASS (9 on Linux; 12 on macOS incl. Java launch/attach, Maven/Gradle, Java faults) |
 
-Total: 81 tests; macOS 79 pass + 2 skipped, Linux aarch64 sees Java tests skipped (JDT LS not installed).
+Total: 84 tests; macOS 82 pass + 2 skipped, Linux aarch64 sees Java tests skipped (JDT LS not installed).
 
 ## G2 — real fixtures
 
@@ -79,7 +80,7 @@ Total: 81 tests; macOS 79 pass + 2 skipped, Linux aarch64 sees Java tests skippe
 | Rust launch | `test/e2e/rust.test.ts`: debug binary, breakpoint at `src/main.rs:2`, locals |
 | Node launch | `test/e2e/node.test.ts`: breakpoint at `main.js:2`, locals |
 | Node + TS source map | `test/e2e/node-sourcemap.test.ts`: breakpoint requested at `src/main.ts:7`, stack maps to the TS source |
-| Java launch/attach | `p1-java.test.ts`, `p1-java-attach.test.ts`, `p1-java-buildtools.test.ts`: plain javac, Maven and Gradle launches; JDWP attach; breakpoint at `App.java:5`, locals; port/JDK fault cases NOT_RUN |
+| Java launch/attach | plain javac, Maven and Gradle launches; JDWP attach; data-dir isolation; missing plugin and JDK mismatch PASS; port-conflict NOT_RUN |
 | Linux aarch64 all adapters | eight e2e files pass in `pi-dap-linux-arm`, including Go/Rust PID attach; see `docs/linux-container.md` |
 
 ## G3 — fault and UI coverage
