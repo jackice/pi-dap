@@ -7,7 +7,7 @@ import type { ResolvedAdapter } from "../../src/adapters/resolve.js";
 import { DebugSession } from "../../src/core/session.js";
 
 const root = fileURLToPath(new URL("../../fixtures/node", import.meta.url));
-const server = fileURLToPath(new URL("../../.tools/vscode-js-debug/dist/src/dapDebugServer.js", import.meta.url));
+const server = process.env.PI_DAP_JS_DEBUG_SERVER ?? fileURLToPath(new URL("../../.tools/vscode-js-debug/dist/src/dapDebugServer.js", import.meta.url));
 const program = join(root, "main.js");
 
 async function session(): Promise<DebugSession> {

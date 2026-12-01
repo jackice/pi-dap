@@ -9,3 +9,5 @@ fixtures/**/.venv/
 fixtures/**/target/
 .artifacts/
 !package-lock.json
+!fixtures/node-ts/build/
+!fixtures/node-ts/build/**

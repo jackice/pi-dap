@@ -7,7 +7,7 @@ import type { ResolvedAdapter } from "../../src/adapters/resolve.js";
 import { DebugSession } from "../../src/core/session.js";
 
 const root = fileURLToPath(new URL("../../fixtures/rust", import.meta.url));
-const lldbDap = "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap";
+const lldbDap = process.env.PI_DAP_LLDB ?? "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap";
 const program = join(root, "target", "debug", "pidap-fixture");
 const source = join(root, "src", "main.rs");
 

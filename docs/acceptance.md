@@ -1,6 +1,6 @@
 # Acceptance report — P0 (2026-12-01)
 
-Environment: macOS 26.7.3 (Darwin 25.6.0) arm64, Node v25.9.0, Pi SDK 1.7.0.
+Environment: macOS 26.7.3 (Darwin 25.6.0) arm64, Node v25.9.0, Pi SDK 1.7.0; plus a native Linux aarch64 Debian 12 container (Node 22.23.5, Python 3.11.2, Go 1.25.5, LLVM 14, rustc 1.63.0).
 
 This report records what was executed locally. Anything not executed is marked `NOT_RUN`; no silent skips.
 
@@ -19,7 +19,8 @@ This report records what was executed locally. Anything not executed is marked `
 | vscode-js-debug | PASS | 1.140.0, commit `6a598e2d98591b84e5184351c1750f0eab9b4e67`, built with `gulp dapDebugServer` |
 | Java / JDK | NOT_RUN | P1, JDK 17 present but the P1 bridge is out of P0 scope |
 | Windows | NOT_RUN | P2 |
-| Linux x64 | NOT_RUN | no Linux host in this environment |
+| Linux aarch64 (container) | PASS | native arm64 Debian 12, privileged + init; full suite 70/70 and all adapter rows |
+| Linux x64 | NOT_RUN | `pi-lsp-linux` amd64 image runs under emulation; Delve/lldb ptrace fails there |
 
 ### Adapter matrix (16 candidate rows)
 
@@ -27,26 +28,32 @@ This report records what was executed locally. Anything not executed is marked `
 |---|---|---|
 | macOS arm64 / Python / launch | PASS | real debugpy fixture, breakpoint + locals + evaluate |
 | macOS arm64 / Python / attach | PASS | controlled reverse connect (`listen: true`), target identity + connectionRef, detach leaves target alive |
-| Linux x64 / Python / launch | NOT_RUN | no Linux host |
-| Linux x64 / Python / attach | NOT_RUN | no Linux host |
+| Linux aarch64 / Python / launch | PASS | real debugpy fixture in container |
+| Linux x64 / Python / launch | NOT_RUN | amd64 emulation only |
+| Linux aarch64 / Python / attach | PASS | controlled reverse connect in container |
+| Linux x64 / Python / attach | NOT_RUN | amd64 emulation only |
 | macOS arm64 / Go / launch | PASS | package-directory launch, goroutine stack, locals |
 | macOS arm64 / Go / attach | P1 | rejected by `E_UNSUPPORTED` |
-| Linux x64 / Go / launch | NOT_RUN | no Linux host |
+| Linux aarch64 / Go / launch | PASS | docker with `--privileged --init`, Delve 1.27.2 |
+| Linux x64 / Go / launch | NOT_RUN | Delve `input/output error` under amd64 emulation |
 | Linux x64 / Go / attach | P1 | rejected |
 | macOS arm64 / Rust / launch | PASS | lldb-dap debug binary, locals |
 | macOS arm64 / Rust / attach | P1 | rejected |
-| Linux x64 / Rust / launch | NOT_RUN | no Linux host |
+| Linux aarch64 / Rust / launch | PASS | lldb-vscode LLVM 14 in container |
+| Linux x64 / Rust / launch | NOT_RUN | lldb launch fails under amd64 emulation |
 | Linux x64 / Rust / attach | P1 | rejected |
 | macOS arm64 / Node / launch | PASS | single target; js-debug internal child connection per ADR-001 |
 | macOS arm64 / Node / attach | P1 | rejected |
 | macOS arm64 / Node / TS source map | PASS | compiled fixture, breakpoint maps back to `src/main.ts:7` |
-| Linux x64 / Node / launch | NOT_RUN | no Linux host |
+| Linux aarch64 / Node / launch | PASS | js-debug 1.140.0 built in container |
+| Linux aarch64 / Node / TS source map | PASS | compiled fixture maps to `src/main.ts:7` |
+| Linux x64 / Node / launch | NOT_RUN | amd64 emulation only |
 
-Linux rows are NOT_RUN and block a cross-platform release claim until executed.
+Linux aarch64 rows are PASS. Linux x64 is still NOT_RUN; the available amd64 container is emulated on an arm64 host and cannot run ptrace-based adapters.
 
 ## G1 — unit / protocol / mock
 
-Command: `npx vitest run`.
+Command: `npx vitest run` on macOS and Linux aarch64; both 70/70.
 
 | Suite | Result |
 |---|---|
@@ -67,6 +74,7 @@ Total: 70 tests, 0 failures.
 | Rust launch | `test/e2e/rust.test.ts`: debug binary, breakpoint at `src/main.rs:2`, locals |
 | Node launch | `test/e2e/node.test.ts`: breakpoint at `main.js:2`, locals |
 | Node + TS source map | `test/e2e/node-sourcemap.test.ts`: breakpoint requested at `src/main.ts:7`, stack maps to the TS source |
+| Linux aarch64 all adapters | same six e2e files pass in `pi-dap-linux-arm`; see `docs/linux-container.md` |
 
 ## G3 — fault and UI coverage
 
@@ -124,4 +132,4 @@ Total: 70 tests, 0 failures.
 
 ## Release status
 
-P0 is acceptable for macOS arm64 only. A cross-platform release requires executing the Linux rows, the real Pi TUI/provider gates (DT21, DT29, DT32, DU01b), and the outstanding fault rows (DT24 retry). G4 is otherwise clean.
+P0 is acceptable for macOS arm64 only. A cross-platform release requires executing the Linux x64 rows, the real Pi TUI/provider gates (DT21, DT29, DT32, DU01b), and the outstanding fault rows (DT24 retry). G4 is otherwise clean.

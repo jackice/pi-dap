@@ -7,7 +7,7 @@ import type { ResolvedAdapter } from "../../src/adapters/resolve.js";
 import { DebugSession } from "../../src/core/session.js";
 
 const root = fileURLToPath(new URL("../../fixtures/go", import.meta.url));
-const dlv = fileURLToPath(new URL("../../.tools/bin/dlv", import.meta.url));
+const dlv = process.env.PI_DAP_DLV ?? fileURLToPath(new URL("../../.tools/bin/dlv", import.meta.url));
 const source = join(root, "main.go");
 
 async function session(): Promise<DebugSession> {

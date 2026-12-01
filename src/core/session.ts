@@ -766,10 +766,17 @@ export class DebugSession {
       await this.client.request("disconnect", { terminateDebuggee: true }, { timeoutMs: 2_000 }).catch(() => undefined);
       this.client.dispose();
       if (this.processHandle !== undefined) {
-        const exited = await this.processHandle.waitExit(1_000);
-        if (exited === undefined) {
-          const result = await terminateProcessGroup(this.processHandle, { termTimeoutMs: 2_000, killTimeoutMs: 1_000 });
-          if (!result.clean) {
+        await this.processHandle.waitExit(1_000);
+        // adapter 退出不代表同一自有进程组内的目标已退出；仍按同一预算回收。
+        if (this.processHandle.isGroupAlive()) {
+          const result = await terminateProcessGroup(this.processHandle, { termTimeoutMs: 2_000, killTimeoutMs: 2_000 });
+          let clean = result.clean;
+          if (!clean) {
+            // 子进程退出事件可能晚于信号回收，给父进程一次有限的 reaper 窗口。
+            await delay(200);
+            clean = !this.processHandle.isGroupAlive();
+          }
+          if (!clean) {
             adapterReleased = false;
             residual.push(`adapter process group ${this.processHandle.pid} is still alive`);
           }
