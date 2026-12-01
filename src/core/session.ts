@@ -42,6 +42,18 @@ export interface SessionOptions {
   connectionRef?: string;
 }
 
+interface ChildTarget {
+  id: string;
+  name: string;
+  client: DapClient;
+  state: State;
+  stopReason?: string;
+  stopThreadId?: number;
+  allThreadsStopped: boolean;
+  threads: Map<number, ThreadInfo>;
+  location?: SourceLocation;
+}
+
 export interface CleanupResult {
   session: "released";
   adapter: "released" | "failed";
@@ -77,7 +89,7 @@ const MAX_VARIABLE_LIMIT = 100;
 
 interface SessionEvents {
   initialized: [];
-  stopped: [{ reason: string; threadId?: number; allThreadsStopped: boolean }];
+  stopped: [{ reason: string; threadId?: number; allThreadsStopped: boolean; targetId?: string }];
   continued: [];
   terminated: [];
   exited: [{ exitCode?: number }];
@@ -120,13 +132,21 @@ export class DebugSession {
   private sourceChanged = false;
   private pathMapping: CompiledPathMapping | undefined;
   private startArguments: Record<string, unknown> = {};
-  private childClient: DapClient | undefined;
+  private rootClient: DapClient;
+  private rootPromoted = false;
+  private readonly children = new Map<string, ChildTarget>();
+  private readonly threadDirectory = new Map<number, { targetId?: string; raw: number }>();
+  private readonly syntheticThreads = new Map<string, number>();
+  private nextSyntheticThreadId = 100_000;
+  private threadCache: ThreadInfo[] = [];
+  private lastStopTargetId: string | undefined;
   private readonly endpoint: { host: string; port: number } | undefined;
 
   constructor(options: SessionOptions) {
     this.identity = options.identity;
     this.descriptor = options.descriptor;
     this.client = options.client;
+    this.rootClient = options.client;
     this.processHandle = options.process;
     this.startupTimeoutMs = options.startupTimeoutMs;
     this.controlStopTimeoutMs = Math.min(
@@ -347,16 +367,27 @@ export class DebugSession {
   private async sendBreakpoints(path: string, revision: number): Promise<BreakpointInfo[]> {
     const breakpoints = this.breakpoints.lines(path);
     const remotePath = this.pathMapping?.toRemote(path) ?? path;
-    const body = await this.rpc<{ breakpoints?: unknown[] }>(
-      "setBreakpoints",
-      {
-        source: { path: remotePath },
-        breakpoints: breakpoints.map((line) => ({ line })),
-        sourceModified: this.sourceChanged,
-      },
-      { timeoutMs: this.requestTimeoutMs },
+    const targets: (string | undefined)[] = [undefined, ...this.children.keys()];
+    const results = await Promise.allSettled(
+      targets.map((targetId) =>
+        this.rpcFor<{ breakpoints?: unknown[] }>(
+          targetId,
+          "setBreakpoints",
+          {
+            source: { path: remotePath },
+            breakpoints: breakpoints.map((line) => ({ line })),
+            sourceModified: this.sourceChanged,
+          },
+          { timeoutMs: this.requestTimeoutMs },
+        ),
+      ),
     );
-    const raw = Array.isArray(body?.breakpoints) ? body.breakpoints : [];
+    const success = results.find((entry): entry is PromiseFulfilledResult<{ breakpoints?: unknown[] }> => entry.status === "fulfilled");
+    if (success === undefined) {
+      const failure = results.find((entry): entry is PromiseRejectedResult => entry.status === "rejected");
+      throw failure?.reason ?? new Error("setBreakpoints failed on all targets");
+    }
+    const raw = Array.isArray(success.value?.breakpoints) ? success.value.breakpoints : [];
     const mapped: BreakpointInfo[] = raw.slice(0, breakpoints.length).map((entry, index) => {
       const record = isObject(entry) ? entry : {};
       return {
@@ -383,11 +414,11 @@ export class DebugSession {
     const selection = this.selectThread(thread, action === "pause" ? "running" : "stopped");
     if (!selection.ok) return failed(selection.code === "E_THREAD_REQUIRED" ? "partial" : "error", this.stateValue, selection.code, [selection.message]);
     const command = action === "continue" ? "continue" : action === "pause" ? "pause" : action.replace("_", "");
-    const body = action === "continue" || action === "pause" ? { threadId: selection.thread.id } : { threadId: selection.thread.id };
+    const body = { threadId: selection.rawId };
     const seqBefore = this.eventSeq;
     if (action !== "pause") this.handles.invalidate();
     try {
-      await this.rpc(command, body, { timeoutMs: 10_000 });
+      await this.rpcFor(selection.targetId, command, body, { timeoutMs: 10_000 });
     } catch (error) {
       const protocol = error instanceof ProtocolError ? error : undefined;
       if (protocol?.code === "E_SERVER") {
@@ -401,7 +432,7 @@ export class DebugSession {
       this.transition("running");
       return ok("running", { threads: this.threadList() });
     }
-    const stopped = await this.waitForStop(seqBefore, this.controlStopTimeoutMs);
+    const stopped = await this.waitForStop(seqBefore, this.controlStopTimeoutMs, selection.targetId);
     if (stopped === undefined) {
       return ok("running", { threads: this.threadList() });
     }
@@ -416,29 +447,57 @@ export class DebugSession {
 
   async getThreads(): Promise<DebugResult<ThreadInfo[]>> {
     if (!this.isAlive()) return failed("unavailable", this.stateValue, "E_STATE", ["no live debug session"]);
+    const directory = new Map<number, { targetId?: string; raw: number }>();
+    const threads: ThreadInfo[] = [];
     try {
-      const body = await this.rpc<{ threads?: unknown[] }>("threads", {}, { timeoutMs: 10_000 });
+      const body = await this.rootClient.request<{ threads?: unknown[] }>("threads", {}, { timeoutMs: 10_000 });
       const raw = Array.isArray(body?.threads) ? body.threads : [];
-      const threads = raw.slice(0, MAX_THREAD_LIMIT).flatMap((entry) => {
-        if (!isObject(entry) || typeof entry.id !== "number") return [];
+      for (const entry of raw.slice(0, MAX_THREAD_LIMIT)) {
+        if (!isObject(entry) || typeof entry.id !== "number") continue;
         const known = this.threads.get(entry.id);
-        return [
-          {
-            id: entry.id,
-            name: typeof entry.name === "string" ? entry.name : `thread ${entry.id}`,
-            stopped: known?.stopped ?? this.defaultThreadState(entry.id),
-          } satisfies ThreadInfo,
-        ];
-      });
-      for (const thread of threads) this.threads.set(thread.id, thread);
-      if (threads.length === 0 && this.stopThreadId !== undefined) {
-        const fallback = this.threads.get(this.stopThreadId);
-        if (fallback !== undefined) return ok(this.stateValue, [fallback]);
+        threads.push({
+          id: entry.id,
+          name: typeof entry.name === "string" ? entry.name : `thread ${entry.id}`,
+          stopped: known?.stopped ?? this.defaultThreadState(entry.id),
+        });
+        directory.set(entry.id, { raw: entry.id });
       }
-      return ok(this.stateValue, threads, raw.length > MAX_THREAD_LIMIT ? [`threads truncated to ${MAX_THREAD_LIMIT}`] : undefined);
-    } catch (error) {
-      return failed("error", this.stateValue, "E_PROTOCOL", [error instanceof Error ? error.message : String(error)]);
+    } catch {
+      // 根目标不可查询时仍可列出子目标。
     }
+    for (const [targetId, target] of this.children) {
+      try {
+        const body = await target.client.request<{ threads?: unknown[] }>("threads", {}, { timeoutMs: 5_000 });
+        const raw = Array.isArray(body?.threads) ? body.threads : [];
+        for (const entry of raw) {
+          if (!isObject(entry) || typeof entry.id !== "number") continue;
+          if (threads.length >= MAX_THREAD_LIMIT) break;
+          const key = `${targetId}:${entry.id}`;
+          let synthetic = this.syntheticThreads.get(key);
+          if (synthetic === undefined) {
+            synthetic = this.nextSyntheticThreadId++;
+            this.syntheticThreads.set(key, synthetic);
+          }
+          const label = typeof entry.name === "string" ? entry.name : `thread ${entry.id}`;
+          threads.push({
+            id: synthetic,
+            name: `[${target.name}] ${label}`,
+            stopped: target.state === "stopped" ? (target.allThreadsStopped || target.stopThreadId === entry.id ? "stopped" : "unknown") : "running",
+          });
+          directory.set(synthetic, { targetId, raw: entry.id });
+        }
+      } catch {
+        // 子目标可能已结束。
+      }
+    }
+    this.threadDirectory.clear();
+    for (const [id, entry] of directory) this.threadDirectory.set(id, entry);
+    this.threadCache = threads;
+    if (threads.length === 0 && this.stopThreadId !== undefined) {
+      const fallback = this.threads.get(this.stopThreadId);
+      if (fallback !== undefined) return ok(this.stateValue, [fallback]);
+    }
+    return ok(this.stateValue, threads);
   }
 
   async stackTrace(thread: number | undefined, limit = 10, cursor?: string): Promise<DebugResult<StackFrameInfo[]>> {
@@ -462,9 +521,10 @@ export class DebugSession {
     const revision = this.handles.referenceRevision;
     const epoch = this.stopEpochValue;
     try {
-      const body = await this.rpc<{ stackFrames?: unknown[]; totalFrames?: number }>(
+      const body = await this.rpcFor<{ stackFrames?: unknown[]; totalFrames?: number }>(
+        selection.targetId,
         "stackTrace",
-        { threadId: selection.thread.id, startFrame, levels },
+        { threadId: selection.rawId, startFrame, levels },
         { timeoutMs: 10_000 },
       );
       if (!this.referenceStillValid(epoch, revision, selection.thread.id)) {
@@ -474,7 +534,7 @@ export class DebugSession {
       const frames: StackFrameInfo[] = [];
       for (const entry of raw) {
         if (!isObject(entry) || typeof entry.id !== "number") continue;
-        const handle = this.handles.issue("frame", entry.id, this.identity, entry.id);
+        const handle = this.handles.issue("frame", entry.id, this.identity, entry.id, selection.targetId);
         if (handle === undefined) break;
         const frameLocation = this.mapFrameLocation(entry);
         frames.push({
@@ -513,7 +573,8 @@ export class DebugSession {
     if (!resolved.ok) return failed("stale", this.stateValue, resolved.code, [resolved.message]);
     const revision = this.handles.referenceRevision;
     try {
-      const body = await this.rpc<{ scopes?: unknown[] }>(
+      const body = await this.rpcFor<{ scopes?: unknown[] }>(
+        resolved.record.targetId,
         "scopes",
         { frameId: resolved.record.rawFrameId ?? resolved.record.rawReference },
         { timeoutMs: 10_000 },
@@ -524,7 +585,7 @@ export class DebugSession {
       const scopes: ScopeInfo[] = [];
       for (const entry of Array.isArray(body?.scopes) ? body.scopes : []) {
         if (!isObject(entry) || typeof entry.variablesReference !== "number") continue;
-        const handle = this.handles.issue("scope", entry.variablesReference, this.identity);
+        const handle = this.handles.issue("scope", entry.variablesReference, this.identity, undefined, resolved.record.targetId);
         if (handle === undefined) break;
         scopes.push({
           handle,
@@ -561,7 +622,8 @@ export class DebugSession {
     }
     const paging = this.capabilities["supportsVariablePaging"] === true;
     try {
-      const body = await this.rpc<{ variables?: unknown[] }>(
+      const body = await this.rpcFor<{ variables?: unknown[] }>(
+        resolved.record.targetId,
         "variables",
         { variablesReference: resolved.record.rawReference, ...(paging ? { start, count } : {}) },
         { timeoutMs: 10_000 },
@@ -575,7 +637,7 @@ export class DebugSession {
       for (const entry of selected) {
         if (!isObject(entry) || typeof entry.name !== "string") continue;
         const reference = typeof entry.variablesReference === "number" ? entry.variablesReference : 0;
-        const childHandle = reference > 0 ? this.handles.issue("variable", reference, this.identity) : undefined;
+        const childHandle = reference > 0 ? this.handles.issue("variable", reference, this.identity, undefined, resolved.record.targetId) : undefined;
         if (reference > 0 && childHandle === undefined) break;
         variables.push({
           ...(childHandle === undefined ? {} : { handle: childHandle }),
@@ -611,16 +673,17 @@ export class DebugSession {
   }
 
   async evaluate(frameHandle: string | undefined, expression: string): Promise<DebugResult<EvaluateInfo>> {
-    const frameId = this.resolveFrameId(frameHandle);
-    if (frameId === "stale") return failed("stale", this.stateValue, "E_STALE_HANDLE", ["frame handle is stale"]);
+    const frame = this.resolveFrameId(frameHandle);
+    if (frame === "stale") return failed("stale", this.stateValue, "E_STALE_HANDLE", ["frame handle is stale"]);
     const revision = this.handles.referenceRevision;
     try {
-      const body = await this.rpc<{ result?: string; type?: string; variablesReference?: number }>(
+      const body = await this.rpcFor<{ result?: string; type?: string; variablesReference?: number }>(
+        frame?.targetId,
         "evaluate",
         {
           expression,
           context: "watch",
-          ...(frameId === undefined ? {} : { frameId }),
+          ...(frame?.frameId === undefined ? {} : { frameId: frame.frameId }),
         },
         { timeoutMs: 10_000 },
       );
@@ -628,7 +691,7 @@ export class DebugSession {
         return failed("stale", this.stateValue, "E_STALE_HANDLE", ["execution resumed while evaluating"]);
       }
       const reference = typeof body?.variablesReference === "number" ? body.variablesReference : 0;
-      const handle = reference > 0 ? this.handles.issue("evaluate", reference, this.identity) : undefined;
+      const handle = reference > 0 ? this.handles.issue("evaluate", reference, this.identity, undefined, frame?.targetId) : undefined;
       return ok(this.stateValue, {
         expressionResult: clipValue(typeof body?.result === "string" ? body.result : "", VALUE_PREVIEW_CHARS),
         ...(typeof body?.type === "string" ? { type: body.type } : {}),
@@ -672,21 +735,33 @@ export class DebugSession {
   }
 
   private rpc<T = unknown>(command: string, args?: unknown, options: { timeoutMs?: number } = {}): Promise<T> {
-    const target = this.childClient ?? this.client;
-    return target.request<T>(command, args, options);
+    return this.rootClient.request<T>(command, args, options);
+  }
+
+  private rpcFor<T = unknown>(targetId: string | undefined, command: string, args?: unknown, options: { timeoutMs?: number } = {}): Promise<T> {
+    if (targetId !== undefined) {
+      const target = this.children.get(targetId);
+      if (target === undefined) throw new ProtocolError("E_DISPOSED", `child target ${targetId} is gone`);
+      return target.client.request<T>(command, args, options);
+    }
+    return this.rootClient.request<T>(command, args, options);
   }
 
   private async startChild(configuration: Record<string, unknown>, mode: "launch" | "attach"): Promise<void> {
     if (this.endpoint === undefined) throw new Error("child session requires a TCP adapter endpoint");
+    if (this.children.size >= 4) throw new Error("child target limit is 4");
+    const targetId =
+      typeof configuration.__pendingTargetId === "string" && configuration.__pendingTargetId.length > 0
+        ? configuration.__pendingTargetId
+        : `child-${this.children.size + 1}`;
+    const name = typeof configuration.name === "string" ? configuration.name : targetId;
+    let child: DapClient | undefined;
     try {
       const socket = await connectLoopback(this.endpoint.port, 5_000, this.endpoint.host);
-      const child = new DapClient(streamsTransport(socket, socket, () => {
+      child = new DapClient(streamsTransport(socket, socket, () => {
         socket.end();
         socket.destroy();
       }));
-      child.onEvent((event) => this.onEvent(event.event, event.body));
-      child.onClose((error) => this.onTransportClose(error));
-      this.childClient = child;
       const initialized = Promise.withResolvers<void>();
       const onInitialized = (): void => initialized.resolve();
       this.events.once("initialized", onInitialized);
@@ -703,6 +778,25 @@ export class DebugSession {
         supportsRunInTerminalRequest: false,
         supportsStartDebuggingRequest: true,
       }, { timeoutMs: 10_000 });
+      const promote = !this.rootPromoted && this.rootClient === this.client && this.descriptor.id === "node";
+      if (promote) {
+        this.rootClient = child;
+        this.rootPromoted = true;
+        child.onEvent((event) => this.onEvent(event.event, event.body));
+        child.onClose((error) => this.onTransportClose(error));
+      } else {
+        const target: ChildTarget = {
+          id: targetId,
+          name,
+          client: child,
+          state: "running",
+          allThreadsStopped: false,
+          threads: new Map(),
+        };
+        this.children.set(targetId, target);
+        child.onEvent((event) => this.onEvent(event.event, event.body, targetId));
+        child.onClose((error) => this.onChildTransportClose(targetId, error));
+      }
       const childConfiguration = { ...this.startArguments, ...configuration };
       const launch = child.request(mode, childConfiguration, { timeoutMs: this.startupTimeoutMs });
       await Promise.race([initialized.promise, delay(5_000)]);
@@ -723,10 +817,11 @@ export class DebugSession {
       if (this.capabilities["supportsConfigurationDoneRequest"] === true) {
         await child.request("configurationDone", {}, { timeoutMs: 10_000 }).catch(() => undefined);
       }
-      this.childClient = child;
       void launch.catch(() => undefined);
     } catch (error) {
+      child?.dispose();
       this.lastEvent = `child session failed: ${error instanceof Error ? error.message : String(error)}`;
+      throw error;
     }
   }
 
@@ -760,10 +855,14 @@ export class DebugSession {
       await this.client.request("terminate", { restart: false }, { timeoutMs: 2_000 }).catch(() => undefined);
     }
 
-    if (this.childClient !== undefined) {
-      await this.childClient.request("disconnect", { terminateDebuggee: true }, { timeoutMs: 2_000 }).catch(() => undefined);
-      this.childClient.dispose();
-      this.childClient = undefined;
+    for (const [targetId, target] of this.children) {
+      await target.client.request("disconnect", { terminateDebuggee: true }, { timeoutMs: 2_000 }).catch(() => undefined);
+      target.client.dispose();
+      this.children.delete(targetId);
+    }
+    if (this.rootClient !== this.client) {
+      await this.rootClient.request("disconnect", { terminateDebuggee: true }, { timeoutMs: 2_000 }).catch(() => undefined);
+      this.rootClient.dispose();
     }
     if (this.externalTarget) {
       await this.client.request("disconnect", { terminateDebuggee: false }, { timeoutMs: 2_000 }).catch(() => undefined);
@@ -818,7 +917,11 @@ export class DebugSession {
 
   // ------------------------------------------------------------------- events
 
-  private onEvent(name: string, body: unknown): void {
+  private onEvent(name: string, body: unknown, targetId?: string): void {
+    if (targetId !== undefined) {
+      this.handleChildEvent(targetId, name, body);
+      return;
+    }
     if (this.stateValue === "terminating" || this.stateValue === "terminated") {
       if (name !== "terminated" && name !== "exited" && name !== "output") return;
     }
@@ -836,6 +939,7 @@ export class DebugSession {
         this.stopThreadId = typeof record.threadId === "number" ? record.threadId : undefined;
         this.allThreadsStopped = record.allThreadsStopped === true;
         this.location = undefined;
+        this.lastStopTargetId = undefined;
         this.transition("stopped");
         this.markThreadsStopped();
         this.events.emit("stopped", {
@@ -901,6 +1005,105 @@ export class DebugSession {
     }
   }
 
+  private handleChildEvent(targetId: string, name: string, body: unknown): void {
+    const target = this.children.get(targetId);
+    if (target === undefined) return;
+    const record = isObject(body) ? body : {};
+    this.lastEvent = name;
+    this.eventSeq += 1;
+    if (name === "initialized") {
+      this.events.emit("initialized");
+      return;
+    }
+    if (name === "stopped") {
+      target.state = "stopped";
+      target.stopReason = typeof record.reason === "string" ? record.reason : "unknown";
+      if (typeof record.threadId === "number") target.stopThreadId = record.threadId;
+      else delete target.stopThreadId;
+      target.allThreadsStopped = record.allThreadsStopped === true;
+      delete target.location;
+      this.stopEpochValue += 1;
+      this.handles.beginStop(this.stopEpochValue);
+      this.lastStopTargetId = targetId;
+      this.transition("stopped");
+      this.events.emit("stopped", {
+        reason: target.stopReason,
+        ...(target.stopThreadId === undefined ? {} : { threadId: target.stopThreadId }),
+        allThreadsStopped: target.allThreadsStopped,
+        targetId,
+      });
+      void this.refreshChildLocation(target);
+      return;
+    }
+    if (name === "continued") {
+      target.state = "running";
+      delete target.stopReason;
+      delete target.stopThreadId;
+      this.handles.invalidate();
+      if (![...this.children.values()].some((child) => child.state === "stopped") && this.stateValue !== "terminating" && this.stateValue !== "terminated") {
+        this.transition("running");
+      }
+      this.events.emit("continued");
+      return;
+    }
+    if (name === "output") {
+      const stream = normalizeStream(record.category);
+      const text = sanitizeOutput(typeof record.output === "string" ? record.output : "");
+      if (text.length > 0) this.output.append(stream, text);
+      return;
+    }
+    if (name === "thread") {
+      if (typeof record.threadId === "number" && typeof record.reason === "string") {
+        const existing = target.threads.get(record.threadId);
+        target.threads.set(record.threadId, {
+          id: record.threadId,
+          name: existing?.name ?? `thread ${record.threadId}`,
+          stopped: record.reason === "started" ? (target.state === "stopped" ? "stopped" : "running") : target.state === "stopped" ? "stopped" : "running",
+        });
+      }
+      return;
+    }
+    if (name === "broken" || name === "breakpoint") {
+      if (isObject(record.breakpoint) && isObject(record.breakpoint.source) && typeof record.breakpoint.source.path === "string") {
+        this.updateConfirmedFromEvent(record.reason, record.breakpoint);
+      }
+      return;
+    }
+    if (name === "terminated" || name === "exited") {
+      this.children.delete(targetId);
+      this.handles.invalidate();
+      target.client.dispose();
+      return;
+    }
+    if (name === "invalidated") this.handles.invalidate();
+  }
+
+  private async refreshChildLocation(target: ChildTarget): Promise<void> {
+    if (target.stopThreadId === undefined) return;
+    const epoch = this.stopEpochValue;
+    try {
+      const body = await target.client.request<{ stackFrames?: unknown[] }>(
+        "stackTrace",
+        { threadId: target.stopThreadId, startFrame: 0, levels: 1 },
+        { timeoutMs: 5_000 },
+      );
+      const frame = Array.isArray(body?.stackFrames) ? body.stackFrames[0] : undefined;
+      if (epoch !== this.stopEpochValue || !isObject(frame)) return;
+      const location = this.mapFrameLocation(frame);
+      if (location !== undefined) target.location = location;
+    } catch {
+      // 子目标可能在读取前结束。
+    }
+  }
+
+  private onChildTransportClose(targetId: string, _error: ProtocolError | undefined): void {
+    const target = this.children.get(targetId);
+    if (target === undefined) return;
+    this.children.delete(targetId);
+    this.handles.invalidate();
+    target.client.dispose();
+  }
+
   private async refreshTopLocation(): Promise<void> {
     const epoch = this.stopEpochValue;
     const threadId = this.stopThreadId;
@@ -949,6 +1152,7 @@ export class DebugSession {
   }
 
   private threadList(): ThreadInfo[] {
+    if (this.threadCache.length > 0) return this.threadCache.slice(0, MAX_THREAD_LIMIT);
     return [...this.threads.values()].slice(0, MAX_THREAD_LIMIT);
   }
 
@@ -979,17 +1183,25 @@ export class DebugSession {
   private selectThread(
     requested: number | undefined,
     expected: "running" | "stopped",
-  ): { ok: true; thread: ThreadInfo } | { ok: false; code: string; message: string } {
+  ):
+    | { ok: true; thread: ThreadInfo; targetId?: string; rawId: number }
+    | { ok: false; code: string; message: string } {
+    const entries = this.threadCache.length > 0 ? this.threadCache : [...this.threads.values()];
     if (requested !== undefined) {
-      const thread = this.threads.get(requested);
+      const thread = entries.find((entry) => entry.id === requested);
       if (thread === undefined) return { ok: false, code: "E_THREAD", message: `unknown thread ${requested}` };
       if (thread.stopped !== expected && thread.stopped !== "unknown") {
         return { ok: false, code: "E_THREAD_STATE", message: `thread ${requested} is ${thread.stopped}` };
       }
-      return { ok: true, thread };
+      const mapping = this.threadDirectory.get(requested);
+      return { ok: true, thread, ...(mapping?.targetId === undefined ? {} : { targetId: mapping.targetId }), rawId: mapping?.raw ?? requested };
     }
-    const candidates = [...this.threads.values()].filter((thread) => thread.stopped === expected);
-    if (candidates.length === 1) return { ok: true, thread: candidates[0]! };
+    const candidates = entries.filter((thread) => thread.stopped === expected);
+    if (candidates.length === 1) {
+      const thread = candidates[0]!;
+      const mapping = this.threadDirectory.get(thread.id);
+      return { ok: true, thread, ...(mapping?.targetId === undefined ? {} : { targetId: mapping.targetId }), rawId: mapping?.raw ?? thread.id };
+    }
     if (candidates.length === 0) {
       return { ok: false, code: "E_THREAD_REQUIRED", message: `no ${expected} thread is known; pass thread explicitly` };
     }
@@ -1009,11 +1221,14 @@ export class DebugSession {
     return true;
   }
 
-  private resolveFrameId(handle: string | undefined): number | undefined | "stale" {
+  private resolveFrameId(handle: string | undefined): { frameId?: number; targetId?: string } | undefined | "stale" {
     if (handle === undefined) return undefined;
     const resolved = this.handles.resolve(handle, this.identity, ["frame"]);
     if (!resolved.ok) return "stale";
-    return resolved.record.rawFrameId ?? resolved.record.rawReference;
+    return {
+      frameId: resolved.record.rawFrameId ?? resolved.record.rawReference,
+      ...(resolved.record.targetId === undefined ? {} : { targetId: resolved.record.targetId }),
+    };
   }
 
   private mapFrameLocation(entry: Record<string, unknown>): SourceLocation | undefined {
@@ -1026,15 +1241,18 @@ export class DebugSession {
     };
   }
 
-  private waitForStop(afterSeq: number, timeoutMs: number): Promise<boolean | undefined> {
-    if (this.stateValue === "stopped" && this.eventSeq > afterSeq) return Promise.resolve(true);
+  private waitForStop(afterSeq: number, timeoutMs: number, targetId?: string): Promise<boolean | undefined> {
+    if (this.stateValue === "stopped" && this.eventSeq > afterSeq && this.lastStopTargetId === targetId) {
+      return Promise.resolve(true);
+    }
     const { promise, resolve } = Promise.withResolvers<boolean | undefined>();
     const timer = setTimeout(() => {
       cleanup();
       resolve(undefined);
     }, timeoutMs);
     timer.unref?.();
-    const onStopped = (): void => {
+    const onStopped = (payload: { targetId?: string }): void => {
+      if (payload.targetId !== targetId) return;
       cleanup();
       resolve(true);
     };
