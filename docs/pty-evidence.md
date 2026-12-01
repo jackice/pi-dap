@@ -44,9 +44,19 @@ A real `pi` 1.7.0 TUI was run inside `tmux` (120×50 PTY) with the host policy, 
 ╰──────────────────────────────────────────────────────────────────╯
 ```
 
-Also observed: `debug launch` (✓, `program main.py`, `adapter python`, `state running`), `debug status`, `debug threads`, and an empty `debug output` card after continue (the fixture had not flushed its final print before the output call).
+Also observed on a 130×200 PTY, all eleven cards fit on one screen:
+
+- `debug launch` ✓ (`program main.py`, `adapter python`, `state running`)
+- `debug status`, `debug threads`
+- `debug pause` ✓ → `pause → stopped`
+- `debug stack_trace` ✓ (debugpy runtime frames)
+- `debug scopes` ✓ (`Locals`, `Globals`)
+- `debug variables` ✓ (real value preview)
+- `debug set_breakpoint` ✓ (`main.py:3`)
+- `debug continue`, `debug status`, `debug terminate`
+- `debug output` ✓ but empty: the fixture had not flushed its final print before the output call.
 
 ## Limits
 
-- Not yet captured in PTY: stopped-state launch card, attach card, non-empty output card.
+- Not yet captured in PTY: stopped-state launch card (pause card shows stopped), attach card, non-empty output card.
 - The exit code and raw tmux transcript are intentionally not committed; the commands above reproduce them.
