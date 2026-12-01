@@ -1,4 +1,6 @@
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { establishConnection } from "../../src/adapters/transport.js";
 import { adapterFor } from "../../src/adapters/registry.js";
@@ -51,6 +53,7 @@ for (let index = 0; index < 10; index += 1) {
 await session.requestCleanup("bench");
 session.dispose();
 
+const uiBench = benchDebugView();
 console.log(
   JSON.stringify(
     {
@@ -59,8 +62,43 @@ console.log(
       warmForwardSamples: samples.length,
       adapterSpawnP95Ms: Number(p95(startupSamples).toFixed(2)),
       adapterSpawnSamples: startupSamples.length,
+      ...uiBench,
     },
     null,
     2,
   ),
 );
+
+function benchDebugView(): Record<string, unknown> {
+  const modulePath = join(process.cwd(), "..", "pi-ui", "dist", "views", "debug.js");
+  if (!existsSync(modulePath)) return { debugViewBench: "unavailable" };
+  const require = createRequire(import.meta.url);
+  const mod = require(modulePath) as {
+    DebugView: new (theme: unknown, props: { model: unknown; expanded: boolean }) => { render(width: number): readonly string[] };
+  };
+  const theme = { fg: (_tone: string, text: string) => text, bold: (text: string) => text };
+  const model = {
+    kind: "variables",
+    title: "debug variables",
+    action: "variables",
+    toolStatus: "success",
+    variables: Array.from({ length: 30 }, (_, index) => ({
+      name: `value${index}`,
+      type: "int",
+      valuePreview: `${index}`,
+      hasChildren: index % 5 === 0,
+    })),
+  };
+  const result: Record<string, number> = {};
+  for (const width of [80, 120]) {
+    const view = new mod.DebugView(theme, { model, expanded: true });
+    const viewSamples: number[] = [];
+    for (let index = 0; index < 1_000; index += 1) {
+      const started = performance.now();
+      view.render(width);
+      viewSamples.push(performance.now() - started);
+    }
+    result[`debugView${width}P95Ms`] = Number(p95(viewSamples).toFixed(3));
+  }
+  return result;
+}

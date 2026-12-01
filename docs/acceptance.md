@@ -107,7 +107,7 @@ Total: 72 tests, 0 failures on macOS and Linux aarch64.
 | DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
 | DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
 | DT32 bridge load order | PARTIAL | real Pi 1.7.0: both load orders declare `debug` only when enabled; no-bridge and no-`--dap` stay hidden; `/dap` command, role switch, reload NOT_RUN |
-| U01–U08 | PARTIAL | pi-ui DebugView suite + renderer fallback/rich PASS; real Pi faux-provider declaration PASS; real provider serialization and PTY compaction probes NOT_RUN |
+| U01–U08 | PARTIAL | pi-ui DebugView suite + renderer fallback/rich PASS; real Pi faux and OpenAI-compatible payloads show `debug` only when enabled and no `details`; Anthropic/Responses serializers, compaction and PTY probes NOT_RUN; U07 warm DebugView renders 0.000 ms p95 |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
 | DU01b | NOT_RUN | real PTY card verification not executed |
 | DU02/DU03 | PARTIAL | immutable details and no live runtime in View; PTY flood/history verification NOT_RUN |
@@ -123,7 +123,7 @@ Total: 72 tests, 0 failures on macOS and Linux aarch64.
 | clean install of `jackice-pi-dap-0.1.0.tgz` with Pi SDK 1.7.0 + typebox | PASS, root import exposes `createDapExtension`, `DebugService`, `DebugPolicy`, `DEBUG_PARAMETERS` |
 | no `@earendil-works/pi-tui` import or dependency | PASS (`grep` over `src`, `dist`, `package.json`) |
 | pi-ui 0.9.3 tarball + `views/debug` | PASS, `DEBUG_VIEW_API_VERSION === 1`, rich render OK |
-| performance bench | PASS: warm forward p95 0.16 ms (200 samples), adapter spawn p95 0.89 ms (10 samples) |
+| performance bench | PASS: warm forward p95 0.06 ms (200 samples), adapter spawn p95 0.78 ms (10 samples), DebugView 1000 warm renders at 80/120 cols p95 0.000 ms (cached) |
 
 ## Known deviations requiring approval
 

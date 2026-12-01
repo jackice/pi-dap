@@ -35,3 +35,28 @@ Reverse load order: put `-e dist/index.js` before the host policy.
 | reversed extension load order | `["debug"]` on both calls | same enabled behavior |
 
 The captured tool result message contains `content` with the model text plus a `details` object. Providers that serialize the whole message would see it; Pi's built-in serializers are expected to project `content` only (static evidence in `pi-ai`). A real provider request probe (local HTTP OpenAI/Anthropic endpoint) remains NOT_RUN; this probe uses a faux provider and therefore does not prove provider-specific serialization.
+
+## Real OpenAI-compatible provider payload
+
+`test/pi/fake-openai-server.mjs` is a local `POST /v1/chat/completions` SSE server. `test/pi/fake-http-provider.mjs` registers it as `openai-completions`. This exercises Pi's real provider serializer instead of the faux in-process provider.
+
+```bash
+PI_DAP_HTTP_CAPTURE=/tmp/pi-dap-http.jsonl PI_DAP_HTTP_PORT=18999 \
+  node test/pi/fake-openai-server.mjs &
+PI_FAKE_HTTP_BASE=http://127.0.0.1:18999/v1 \
+  pi --agent-dir /tmp/pi-dap-agent --no-extensions \
+    -e "$PWD/test/pi/fake-http-provider.mjs" \
+    -e "$PWD/../dotfiles/pi/.pi/agent/extensions/dap-host-policy.ts" \
+    -e "$PWD/dist/index.js" \
+    --provider fake-http --model fake-1 --approve --no-builtin-tools --dap \
+    -p "run debug status"
+```
+
+Observed:
+
+| Scenario | Serialized tools | Tool message | `details` key |
+|---|---|---|---|
+| enabled (`--dap`) | `["debug"]` | `role: "tool"`, `content: "status — …"`, `tool_call_id` | absent |
+| disabled | `[]` | no tool call | absent |
+
+The second enabled request contained the tool result in model-visible form only; `details` and opaque handles were not present. This satisfies U04 for the OpenAI-compatible serializer. Anthropic/Responses serializers and compaction-time provider payloads remain NOT_RUN.
