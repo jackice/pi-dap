@@ -85,7 +85,7 @@ Total: 70 tests, 0 failures.
 | DT13 unsupported attach | PASS | service-auth test rejects Go attach |
 | DT14 terminate/cleanup | PASS | integration cleanup + cleanup_failed stub test |
 | DT15 concurrent launch | PASS | second launch returns `E_BUSY`; single owner enforced |
-| DT16 output flood / handles | PASS | flood test (128 KiB ring, lost + truncated), 2048 handle cap unit test |
+| DT16 output flood / handles | PASS | flood test (128 KiB ring, lost + truncated), telemetry excluded from model text, 2048 handle cap unit test |
 | DT19 missing adapter / untrusted | PASS | unit tests |
 | DT20 lifecycle pressure (100x) | PASS | 100 start/cleanup cycles, zero residual adapter processes |
 | DT21 CLI/SDK/RPC session switch | NOT_RUN | requires a real Pi TUI/SDK session |

@@ -637,7 +637,9 @@ export class DebugSession {
     const from = cursor === undefined ? this.output.startOffset : Number(cursor);
     if (!Number.isFinite(from)) return failed("stale", this.stateValue, "E_CURSOR", ["output cursor is invalid"]);
     const slice = this.output.read(from, clamp(limit, 1, 12 * 1024));
-    const text = boundText(slice.chunks.map((chunk) => `[${chunk.stream}] ${chunk.text}`).join(""), 12 * 1024).text;
+    // telemetry 默认不送模型，保留在 ring 供 UI/诊断读取。
+    const visible = slice.chunks.filter((chunk) => chunk.stream !== "telemetry");
+    const text = boundText(visible.map((chunk) => `[${chunk.stream}] ${chunk.text}`).join(""), 12 * 1024).text;
     return ok(this.stateValue, {
       text,
       lost: slice.lost,

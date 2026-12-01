@@ -193,7 +193,7 @@ describe("DebugSession control and queries", () => {
       expect(text).toContain("[stdout] hello 世界");
       expect(text).toContain("[stderr] warn red");
       expect(text).not.toContain("\u001b");
-      expect(text).toContain("[telemetry] telemetry-secret");
+      expect(text).not.toContain("telemetry-secret");
     } finally {
       await cleanup(session);
     }
