@@ -372,7 +372,7 @@ class Bridge {
   }
 
   private async revokeAndCleanup(reason: string): Promise<void> {
-    this.policy.revoke();
+    this.policy.setIntent(false);
     await this.cleanupIfActive();
     await this.teardown(reason);
     this.pi.events.emit(CHANNEL_CHANGED, { scopeId: this.policy.currentScope });

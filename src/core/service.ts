@@ -29,6 +29,8 @@ export interface ServiceOptions {
   /** 宿主桥接许可检查；缺少桥接时返回 false。 */
   checkPermission?: (scopeId: string) => boolean;
   generationStart?: number;
+  /** 测试/宿主注入点：替换会话构造，不改变业务行为。 */
+  createSession?: (options: ConstructorParameters<typeof DebugSession>[0]) => DebugSession;
 }
 
 export interface Residue {
@@ -553,7 +555,7 @@ export class DebugService {
     connection: EstablishedConnection,
     externalTarget = false,
   ): DebugSession {
-    return new DebugSession({
+    const sessionOptions: ConstructorParameters<typeof DebugSession>[0] = {
       identity,
       adapter: resolved,
       descriptor,
@@ -562,7 +564,8 @@ export class DebugService {
       ...(connection.endpoint === undefined ? {} : { endpoint: connection.endpoint }),
       startupTimeoutMs: Math.min(this.options.config.startupTimeoutMs ?? 45_000, MAX_STARTUP_TIMEOUT_MS),
       externalTarget,
-    });
+    };
+    return this.options.createSession?.(sessionOptions) ?? new DebugSession(sessionOptions);
   }
 
   private async finishSession(session: DebugSession): Promise<{ state: State; result: CleanupResult } | undefined> {

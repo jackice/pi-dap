@@ -58,11 +58,11 @@ Command: `npx vitest run` on macOS and Linux aarch64; both 70/70.
 | Suite | Result |
 |---|---|
 | `test/protocol` framing + client | PASS (8) |
-| `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth | PASS (38) |
+| `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth/retry | PASS (40) |
 | `test/integration` mock adapter lifecycle + breakpoint timeout + cleanup retry + stress | PASS (18) |
 | `test/e2e` real adapters | PASS (6) |
 
-Total: 70 tests, 0 failures.
+Total: 72 tests, 0 failures on macOS and Linux aarch64.
 
 ## G2 — real fixtures
 
@@ -96,14 +96,14 @@ Total: 70 tests, 0 failures.
 | DT16 output flood / handles | PASS | flood test (128 KiB ring, lost + truncated), telemetry excluded from model text, 2048 handle cap unit test |
 | DT19 missing adapter / untrusted | PASS | unit tests |
 | DT20 lifecycle pressure (100x) | PASS | 100 start/cleanup cycles, zero residual adapter processes |
-| DT21 CLI/SDK/RPC session switch | NOT_RUN | requires a real Pi TUI/SDK session |
+| DT21 CLI/SDK/RPC session switch | PARTIAL | bridge `session_tree`/`session_start`/shutdown revoke, clean up and hide the tool; real RPC/TUI switch NOT_RUN |
 | DT23 PID reuse / endpoint rebind | PASS | approved target identity is rejected when start identity or uid changes |
-| DT24 cleanup_failed + shared cleanup | PARTIAL | cleanup failure, residual evidence, shared cleanup promise, cleanup gate and bounded retry PASS; service-level next-launch-after-retry not fixture-tested |
+| DT24 cleanup_failed + shared cleanup | PASS | cleanup failure, residual evidence, shared cleanup promise, cleanup gate, bounded retry and service-level next-launch-after-retry |
 | DT25 stopped-before-response / no continued | PASS | deferred launch response and successful continue without a `continued` event |
 | DT26 role revocation | PARTIAL | bridge reconcile revocation tested; real Pi role switch NOT_RUN |
 | DT27 breakpoint timeout / stale cursor | PASS | timed-out breakpoint marked unknown, sync resends full set, last removal sends `[]`, stale revisions and cross-action cursors rejected |
 | DT28 package manifest | PASS | clean tarball install (below) |
-| DT29 compaction/resume replay | NOT_RUN | requires real Pi session |
+| DT29 compaction/resume replay | PARTIAL | bridge revokes and cleans up on `session_before_compact`; real provider payload/replay NOT_RUN |
 | DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
 | DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
 | DT32 bridge load order | PARTIAL | SDK loader accepts both orders with zero errors; real Pi 1.7.0 startup loads the host extension without errors; live TUI reconcile/session switch not exercised |
@@ -132,4 +132,4 @@ Total: 70 tests, 0 failures.
 
 ## Release status
 
-P0 is acceptable for macOS arm64 only. A cross-platform release requires executing the Linux x64 rows, the real Pi TUI/provider gates (DT21, DT29, DT32, DU01b), and the outstanding fault rows (DT24 retry). G4 is otherwise clean.
+P0 is acceptable for macOS arm64 only. A cross-platform release requires executing the Linux x64 rows, the real Pi TUI/provider gates (DT21, DT29, DT32, DU01b), and the remaining real Pi/provider gates. G4 is otherwise clean.

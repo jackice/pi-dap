@@ -208,6 +208,45 @@ describe("Pi bridge", () => {
     expect(terminated.content[0]?.text).toContain("adapter: released");
   });
 
+  it("revokes and cleans up on compaction/tree, then requires a new host scope", async () => {
+    const { pi, tool, root, commands } = await harness({
+      adapters: { python: { command: [process.execPath, fixturePath] } },
+    });
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await commands.get("dap")!("on", ctx);
+    const launched = await tool.execute(
+      "id",
+      { action: "launch", adapter: "python", program: join(root, "main.py") },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(launched.isError).toBeUndefined();
+
+    await pi.fire("session_before_compact", { type: "session_before_compact" }, ctx);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+    const denied = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
+    expect(denied.isError).toBe(true);
+
+    host(pi.events, "scope-2");
+    reconcile(pi.events, "scope-2");
+    await commands.get("dap")!("on", ctx);
+    const relaunched = await tool.execute(
+      "id",
+      { action: "launch", adapter: "python", program: join(root, "main.py") },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(relaunched.isError).toBeUndefined();
+    await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+
+    await pi.fire("session_tree", { type: "session_tree" }, ctx);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+  });
+
   it("requires confirmation for evaluate and honors revocation", async () => {
     const { pi, tool, root, commands } = await harness({
       adapters: { python: { command: [process.execPath, fixturePath] } },
