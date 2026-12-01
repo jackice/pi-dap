@@ -1,0 +1,46 @@
+# Troubleshooting
+
+## `/dap on` reports the host bridge is not connected
+
+Install a host policy extension and ensure it is loaded in the main session. `pi-dap` deliberately does not manage the tool list itself. Direct `debug` calls are denied until `pi-dap:policy:v1:check` confirms the current scope.
+
+## `E_ADAPTER` / adapter not found
+
+Run `/dap status`, then verify the binary:
+
+```bash
+uv run -m debugpy.adapter --help
+dlv version
+lldb-dap --version
+node /path/to/dapDebugServer.js --help
+```
+
+Configure an absolute command in `adapters.<id>.command` when PATH discovery picks the wrong interpreter (common with uv-managed Python shims).
+
+## Python attach never connects
+
+P0 uses reverse connect. Start the target so it calls `debugpy.connect(("127.0.0.1", port))` after the adapter port is reachable, and configure the profile with `"listen": true`. A target that calls `debugpy.listen()` is a different topology and is rejected/unsupported.
+
+## Breakpoints stay unverified
+
+- Confirm the file path is the same path the adapter reports (use `pathMappings` for containers/remote layouts).
+- JS source maps require a real compiled fixture; unbuilt sources resolve to generated files.
+- The target must be stopped before stack/scope queries. Running threads are rejected.
+
+## JS launch stops working after an adapter upgrade
+
+Check whether the adapter still sends `startDebugging`. ADR-001 describes the accepted internal sub-session. A new adapter that requires real multi-target routing is P1.
+
+## `cleanup_failed`
+
+The adapter process group could not be confirmed reaped. `terminate` keeps the evidence and permits a bounded retry. Inspect processes with the recorded PID before acting:
+
+```bash
+ps -o pid,ppid,lstart,command -p <pid>
+```
+
+Do not use blanket `kill` commands. External targets are never signalled by this extension.
+
+## Rust on macOS reports permission failures
+
+Taskgated/entitlement restrictions can block `lldb-dap` attach or launch in some shells. Run the probe from a normal terminal, record `NOT_RUN` if the OS denies it, and do not mark the path supported.

@@ -1,0 +1,11 @@
+/node_modules/
+/dist/
+*.tgz
+coverage/
+.DS_Store
+.pi/dap.json
+.tools/
+fixtures/**/.venv/
+fixtures/**/target/
+.artifacts/
+!package-lock.json

@@ -1,0 +1,634 @@
+import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { adapterFor, detectAdapter, normalizeAdapterId, type AdapterDescriptor, type AdapterId, type PathRule } from "../adapters/registry.js";
+import type { AdapterResolver, ResolvedAdapter } from "../adapters/resolve.js";
+import { establishConnection, type EstablishedConnection } from "../adapters/transport.js";
+import { readLoopbackListeners, readProcessIdentity } from "../platform/process.js";
+import {
+  MAX_STARTUP_TIMEOUT_MS,
+  type AttachProfile,
+  type DapConfig,
+  type Profile,
+} from "../config.js";
+import { canonicalize, compilePathMappings, displayPath, isInside, type CompiledPathMapping } from "./paths.js";
+import { DebugPolicy, identityKey, matchesPreauthorization } from "./policy.js";
+import { DebugSession, type CleanupResult } from "./session.js";
+import type { DebugToolInput } from "./actions.js";
+import type { DebugResult, SessionSnapshot, State } from "./types.js";
+import { failed, ok } from "./types.js";
+
+export interface ServiceOptions {
+  owner: string;
+  root: string;
+  agentDir: string;
+  trusted: boolean;
+  config: DapConfig;
+  resolver: AdapterResolver;
+  policy: DebugPolicy;
+  /** 宿主桥接许可检查；缺少桥接时返回 false。 */
+  checkPermission?: (scopeId: string) => boolean;
+  generationStart?: number;
+}
+
+export interface Residue {
+  sessionId: string;
+  adapter: string;
+  state: State;
+  result: CleanupResult;
+}
+
+interface ActiveSession {
+  session: DebugSession;
+  adapter: ResolvedAdapter;
+  generation: number;
+  lastActivity: number;
+}
+
+const MAX_ARGS = 64;
+const MAX_ARGS_BYTES = 8 * 1024;
+const MAX_EXPRESSION_BYTES = 1024;
+const MAX_CWD_BYTES = 4096;
+const IDLE_CHECK_MS = 30_000;
+
+export class DebugService {
+  private readonly options: ServiceOptions;
+  private active: ActiveSession | undefined;
+  private cleaning: Promise<void> | undefined;
+  private residueValue: Residue | undefined;
+  private residueSession: DebugSession | undefined;
+  private generationValue: number;
+  private idleTimer: NodeJS.Timeout | undefined;
+
+  constructor(options: ServiceOptions) {
+    this.options = options;
+    this.generationValue = options.generationStart ?? 0;
+  }
+
+  get residue(): Residue | undefined {
+    return this.residueValue;
+  }
+
+  get session(): DebugSession | undefined {
+    return this.active?.session;
+  }
+
+  get generation(): number {
+    return this.generationValue;
+  }
+
+  async launch(input: DebugToolInput): Promise<DebugResult<SessionSnapshot>> {
+    const blocked = this.startBlocked();
+    if (blocked !== undefined) return blocked;
+    const profileEntry = input.profile === undefined ? undefined : this.options.config.profiles?.[input.profile];
+    const profile = profileEntry?.request === "launch" ? profileEntry : undefined;
+    const adapterId = this.selectAdapter(input.adapter, profile?.adapter, input.program ?? profile?.program);
+    if (adapterId === undefined) {
+      return failed("unsupported", this.state(), "E_ADAPTER", ["cannot determine a debug adapter; pass adapter or program"]);
+    }
+    if (adapterId === "java") {
+      return failed("unsupported", this.state(), "E_UNSUPPORTED", ["Java debugging is P1 and not part of P0"]);
+    }
+    const cwdResult = await this.resolveCwd(input.cwd ?? profile?.cwd);
+    if (!cwdResult.ok) return failed("denied", this.state(), cwdResult.code, [cwdResult.message]);
+
+    const programRaw = input.program ?? profile?.program;
+    if (programRaw === undefined) return failed("error", this.state(), "E_INPUT", ["program or launch profile is required"]);
+    const program = await this.resolveProgram(programRaw, cwdResult.cwd, adapterId === "go");
+    if (program === undefined) {
+      return failed("denied", this.state(), "E_PROGRAM", ["program must be an existing file inside the workspace"]);
+    }
+    const args = input.args ?? profile?.args ?? [];
+    if (args.length > MAX_ARGS) return failed("error", this.state(), "E_INPUT", [`at most ${MAX_ARGS} arguments are allowed`]);
+    if (Buffer.byteLength(args.join("\0"), "utf8") > MAX_ARGS_BYTES) {
+      return failed("error", this.state(), "E_INPUT", [`arguments exceed ${MAX_ARGS_BYTES} bytes`]);
+    }
+
+    const mapping = await this.prepareMapping(profile);
+    if (!mapping.ok) return failed("denied", this.state(), mapping.code, [mapping.message]);
+    const breakpoints = await this.resolveBreakpoints(input.breakpoints);
+    if (!breakpoints.ok) return failed(breakpoints.status, this.state(), breakpoints.code, [breakpoints.message]);
+
+    const resolved = await this.options.resolver.resolve(adapterId);
+    if (resolved === undefined || resolved.command.length === 0) {
+      return failed("unavailable", this.state(), "E_ADAPTER", [`no ${adapterId} debug adapter found in configuration or PATH`]);
+    }
+
+    const descriptor = adapterFor(adapterId);
+    const generation = ++this.generationValue;
+    const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
+    const connection = await establishConnection(resolved, {
+      cwd: cwdResult.cwd,
+      ...(this.options.config.adapters?.[adapterId]?.env === undefined
+        ? {}
+        : { env: this.options.config.adapters[adapterId]?.env }),
+    });
+    if (!connection.ok) {
+      return failed("unavailable", this.state(), connection.code, [connection.message]);
+    }
+    const session = this.createSession(identity, resolved, descriptor, connection.connection);
+    const handshake = await session.startLaunch(
+      {
+        program,
+        args,
+        cwd: cwdResult.cwd,
+        stopOnEntry: true,
+        breakpoints: breakpoints.map,
+        ...(mapping.rules === undefined ? {} : { pathRules: mapping.rules }),
+      },
+      mapping.mapping,
+    );
+    if (handshake.status !== "ok") {
+      const cleanup = await this.finishSession(session);
+      return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+    }
+    this.install(session, resolved, generation);
+    return handshake;
+  }
+
+  async attach(
+    input: DebugToolInput,
+    approval: { mode: "interactive" } | { mode: "preauthorized" } | undefined,
+  ): Promise<DebugResult<SessionSnapshot>> {
+    const blocked = this.startBlocked();
+    if (blocked !== undefined) return blocked;
+    const profileName = input.profile;
+    if (profileName === undefined) return failed("error", this.state(), "E_INPUT", ["attach requires an approved profile"]);
+    const profile = this.options.config.profiles?.[profileName];
+    if (profile === undefined || profile.request !== "attach") {
+      return failed("denied", this.state(), "E_AUTH_REQUIRED", ["attach profile is not configured"]);
+    }
+    if (profile.adapter !== "python") {
+      return failed("unsupported", this.state(), "E_UNSUPPORTED", [`${profile.adapter} attach is P1 and not part of P0`]);
+    }
+    if (input.adapter !== undefined && normalizeAdapterId(input.adapter) !== profile.adapter) {
+      return failed("error", this.state(), "E_INPUT", ["adapter must match the attach profile"]);
+    }
+    if (profile.host !== "127.0.0.1" && profile.host !== "localhost" && profile.host !== "::1") {
+      return failed("denied", this.state(), "E_AUTH_REQUIRED", ["attach endpoint must be loopback"]);
+    }
+    if (profile.targetIdentity === undefined || profile.connectionRef === undefined) {
+      return failed("denied", this.state(), "E_AUTH_REQUIRED", ["controlled attach requires targetIdentity and connectionRef"]);
+    }
+    if (profile.listen !== true && profile.listenerIdentity === undefined) {
+      return failed("denied", this.state(), "E_AUTH_REQUIRED", ["external attach requires listenerIdentity"]);
+    }
+    const authorized = await this.authorizeAttach(profileName, profile, approval);
+    if (!authorized.ok) return failed("denied", this.state(), authorized.code, [authorized.message]);
+    const targetCheck = await this.verifyAttachIdentity(profile);
+    if (!targetCheck.ok) return failed("denied", this.state(), targetCheck.code, [targetCheck.message]);
+
+    const mapping = await this.prepareMapping(profile);
+    if (!mapping.ok) return failed("denied", this.state(), mapping.code, [mapping.message]);
+    const breakpoints = await this.resolveBreakpoints(input.breakpoints);
+    if (!breakpoints.ok) return failed(breakpoints.status, this.state(), breakpoints.code, [breakpoints.message]);
+    const cwdResult = await this.resolveCwd(undefined);
+    if (!cwdResult.ok) return failed("denied", this.state(), cwdResult.code, [cwdResult.message]);
+
+    const resolved = await this.options.resolver.resolve("python");
+    if (resolved === undefined || resolved.command.length === 0) {
+      return failed("unavailable", this.state(), "E_ADAPTER", ["no python debug adapter found"]);
+    }
+    const descriptor = adapterFor("python");
+    if (descriptor.attachArguments === undefined) {
+      return failed("unsupported", this.state(), "E_UNSUPPORTED", ["python adapter does not support attach"]);
+    }
+    const generation = ++this.generationValue;
+    const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
+    const connection = await establishConnection(resolved, { cwd: cwdResult.cwd });
+    if (!connection.ok) return failed("unavailable", this.state(), connection.code, [connection.message]);
+    const session = this.createSession(identity, resolved, descriptor, connection.connection, true);
+    const attachArgs = descriptor.attachArguments({
+      host: profile.host,
+      port: profile.port,
+      pathMappings: mapping.rules ?? [],
+      cwd: cwdResult.cwd,
+      ...(profile.listen === true ? { listen: true } : {}),
+    });
+    const handshake = await session.startAttach(
+      { cwd: cwdResult.cwd, breakpoints: breakpoints.map },
+      attachArgs,
+      mapping.mapping,
+    );
+    if (handshake.status !== "ok") {
+      const cleanup = await this.finishSession(session);
+      return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+    }
+    this.install(session, resolved, generation);
+    const snapshot = session.snapshot();
+    return ok(snapshot.state, snapshot, [`attached to ${profileName} (${profile.connectionRef})`]);
+  }
+
+  async execute(input: DebugToolInput): Promise<DebugResult<unknown>> {
+    this.touch();
+    const session = this.active?.session;
+    switch (input.action) {
+      case "status":
+        return this.status();
+      case "terminate":
+        return this.terminate();
+      case "launch":
+        return this.launch(input);
+      case "attach":
+        return this.attach(input, undefined);
+      default:
+        break;
+    }
+    if (session === undefined) {
+      return failed("unavailable", this.state(), "E_NO_SESSION", ["no debug session; launch or attach first"]);
+    }
+    const file = input.file === undefined ? undefined : await this.resolveFile(input.file);
+    const requireFile = (): string | undefined => file?.path;
+    switch (input.action) {
+      case "set_breakpoint": {
+        const path = requireFile();
+        if (path === undefined || input.line === undefined) {
+          return failed("error", session.state, "E_INPUT", ["file and line are required"]);
+        }
+        return session.setBreakpoint(path, input.line);
+      }
+      case "remove_breakpoint": {
+        const path = requireFile();
+        if (path === undefined || input.line === undefined) {
+          return failed("error", session.state, "E_INPUT", ["file and line are required"]);
+        }
+        return session.removeBreakpoint(path, input.line);
+      }
+      case "sync_breakpoints": {
+        const path = requireFile();
+        if (path === undefined) return failed("error", session.state, "E_INPUT", ["file is required"]);
+        return session.syncBreakpoints(path);
+      }
+      case "continue":
+      case "pause":
+      case "step_in":
+      case "step_over":
+      case "step_out":
+        return session.resume(input.action, input.thread);
+      case "threads":
+        return session.getThreads();
+      case "stack_trace":
+        return session.stackTrace(input.thread, input.limit ?? 10, input.cursor);
+      case "scopes": {
+        if (input.handle === undefined) return failed("error", session.state, "E_INPUT", ["handle is required"]);
+        return session.scopes(input.handle);
+      }
+      case "variables": {
+        if (input.handle === undefined) return failed("error", session.state, "E_INPUT", ["handle is required"]);
+        return session.variables(input.handle, input.limit ?? 20, input.cursor);
+      }
+      case "evaluate": {
+        if (input.expression === undefined || input.expression.length === 0) {
+          return failed("error", session.state, "E_INPUT", ["expression is required"]);
+        }
+        if (Buffer.byteLength(input.expression, "utf8") > MAX_EXPRESSION_BYTES) {
+          return failed("error", session.state, "E_INPUT", [`expression exceeds ${MAX_EXPRESSION_BYTES} bytes`]);
+        }
+        if (!this.options.policy.canEvaluate(this.generationValue)) {
+          return failed("denied", session.state, "E_AUTH_REQUIRED", ["此调试操作需要用户授权"]);
+        }
+        return session.evaluate(input.handle, input.expression);
+      }
+      case "output":
+        return session.readOutput(input.cursor, input.limit ?? 4 * 1024);
+      default:
+        return failed("error", session.state, "E_INPUT", [`unknown action: ${String(input.action)}`]);
+    }
+  }
+
+  async status(): Promise<DebugResult<SessionSnapshot>> {
+    const session = this.active?.session;
+    if (session === undefined) {
+      if (this.residueValue !== undefined) {
+        return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", this.residueValue.result.residual);
+      }
+      return ok("terminated", undefined as never);
+    }
+    return ok(session.state, session.snapshot());
+  }
+
+  async terminate(): Promise<DebugResult<CleanupResult>> {
+    const active = this.active;
+    if (active === undefined) {
+      const retry = this.residueSession;
+      if (retry !== undefined) {
+        const cleanup = await retry.retryCleanup("terminate retry");
+        if (cleanup.adapter === "failed" || cleanup.target === "failed" || cleanup.residual.length > 0) {
+          this.residueValue = {
+            sessionId: retry.sessionId,
+            adapter: retry.descriptor.id,
+            state: "cleanup_failed",
+            result: cleanup,
+          };
+          return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", cleanup.residual);
+        }
+        this.residueValue = undefined;
+        this.residueSession = undefined;
+        retry.dispose();
+        return ok("terminated", cleanup);
+      }
+      return ok("terminated", {
+        session: "released",
+        adapter: "released",
+        target: "detached",
+        residual: [],
+      });
+    }
+    this.active = undefined;
+    this.stopIdleTimer();
+    const cleanup = await this.runGuardedCleanup(active.session, "terminate");
+    if (cleanup.adapter === "failed" || cleanup.target === "failed" || cleanup.residual.length > 0) {
+      this.residueValue = {
+        sessionId: active.session.sessionId,
+        adapter: active.adapter.id,
+        state: "cleanup_failed",
+        result: cleanup,
+      };
+      this.residueSession = active.session;
+      return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", cleanup.residual);
+    }
+    return ok("terminated", cleanup);
+  }
+
+  async dispose(reason: string): Promise<void> {
+    this.stopIdleTimer();
+    const active = this.active;
+    if (active === undefined) return;
+    this.active = undefined;
+    const cleanup = await this.runGuardedCleanup(active.session, reason);
+    if (cleanup.residual.length > 0) {
+      this.residueValue = {
+        sessionId: active.session.sessionId,
+        adapter: active.adapter.id,
+        state: "cleanup_failed",
+        result: cleanup,
+      };
+      this.residueSession = active.session;
+    }
+  }
+
+  residueDiagnostic(): string | undefined {
+    if (this.residueValue === undefined) return undefined;
+    return `pi-dap cleanup_failed: ${this.residueValue.result.residual.join("; ")}`;
+  }
+
+  // ------------------------------------------------------------------ helpers
+
+  private state(): State {
+    return this.active?.session.state ?? (this.residueValue === undefined ? "terminated" : "cleanup_failed");
+  }
+
+  private startBlocked(): DebugResult<SessionSnapshot> | undefined {
+    if (this.cleaning !== undefined) {
+      return failed("error", this.state(), "E_BUSY", ["previous debug session is still cleaning up"]);
+    }
+    if (this.residueValue !== undefined) {
+      return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", [
+        "previous debug session cleanup failed; run terminate to retry",
+      ]);
+    }
+    if (this.active !== undefined) {
+      return failed(
+        "error",
+        this.active.session.state,
+        "E_BUSY",
+        [`a debug session is already active (${this.active.session.sessionId}); terminate it first`],
+      );
+    }
+    if (!this.options.trusted) {
+      return failed("denied", this.state(), "E_UNTRUSTED", ["debugging requires a trusted project"]);
+    }
+    return undefined;
+  }
+
+  private selectAdapter(explicit: string | undefined, profile: AdapterId | undefined, program: string | undefined): AdapterId | undefined {
+    if (explicit !== undefined) return normalizeAdapterId(explicit);
+    if (profile !== undefined) return profile;
+    if (program !== undefined) return detectAdapter(program);
+    return undefined;
+  }
+
+  private async resolveCwd(raw: string | undefined): Promise<{ ok: true; cwd: string } | { ok: false; code: string; message: string }> {
+    if (raw !== undefined && Buffer.byteLength(raw, "utf8") > MAX_CWD_BYTES) {
+      return { ok: false, code: "E_INPUT", message: "cwd is too long" };
+    }
+    const candidate = raw === undefined ? this.options.root : isAbsolute(raw) ? raw : join(this.options.root, raw);
+    const canonical = await canonicalize(candidate);
+    if (canonical === undefined) return { ok: false, code: "E_CWD", message: "cwd does not exist" };
+    if (!isInside(canonical, this.options.root)) {
+      return { ok: false, code: "E_CWD", message: "cwd must be inside the workspace" };
+    }
+    return { ok: true, cwd: canonical };
+  }
+
+  private async resolveProgram(raw: string, cwd: string, allowDirectory = false): Promise<string | undefined> {
+    const candidate = isAbsolute(raw) ? raw : join(cwd, raw);
+    const canonical = await canonicalize(candidate);
+    if (canonical === undefined || !isInside(canonical, this.options.root)) return undefined;
+    try {
+      const info = await stat(canonical);
+      return info.isFile() || (allowDirectory && info.isDirectory()) ? canonical : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async resolveFile(raw: string): Promise<{ path: string; display: string } | undefined> {
+    const candidate = isAbsolute(raw) ? raw : join(this.options.root, raw);
+    const canonical = await canonicalize(candidate);
+    if (canonical === undefined || !isInside(canonical, this.options.root)) return undefined;
+    return { path: canonical, display: displayPath(this.options.root, canonical) };
+  }
+
+  private async resolveBreakpoints(
+    raw: readonly { file: string; line: number }[] | undefined,
+  ): Promise<{ ok: true; map: Record<string, number[]> } | { ok: false; status: "error" | "denied"; code: string; message: string }> {
+    const map: Record<string, number[]> = {};
+    for (const entry of raw ?? []) {
+      if (!Number.isInteger(entry.line) || entry.line < 1) {
+        return { ok: false, status: "error", code: "E_INPUT", message: `invalid breakpoint line: ${entry.line}` };
+      }
+      const file = await this.resolveFile(entry.file);
+      if (file === undefined) {
+        return { ok: false, status: "denied", code: "E_FILE", message: `breakpoint file escapes the workspace: ${entry.file}` };
+      }
+      const lines = map[file.path] ?? [];
+      if (lines.length >= 20) return { ok: false, status: "error", code: "E_LIMIT", message: "at most 20 breakpoints per file" };
+      lines.push(entry.line);
+      map[file.path] = lines;
+    }
+    return { ok: true, map };
+  }
+
+  private async prepareMapping(
+    profile: Profile | undefined,
+  ): Promise<{ ok: true; mapping?: CompiledPathMapping; rules?: PathRule[] } | { ok: false; code: string; message: string }> {
+    const raw = profile?.pathMappings;
+    if (raw === undefined) return { ok: true };
+    const compiled = await compilePathMappings(this.options.root, raw);
+    if (!compiled.ok) return { ok: false, code: compiled.code, message: compiled.message };
+    return {
+      ok: true,
+      mapping: compiled.mapping,
+      rules: raw.map((entry) => ({
+        debugPrefix: entry.debugPrefix,
+        localRoot: entry.localRoot,
+      })),
+    };
+  }
+
+  private async authorizeAttach(
+    profileName: string,
+    profile: AttachProfile,
+    approval: { mode: "interactive" } | { mode: "preauthorized" } | undefined,
+  ): Promise<{ ok: true } | { ok: false; code: "E_AUTH_REQUIRED" | "E_AUTH_REVOKED"; message: string }> {
+    const gen = this.generationValue + 1;
+    const targetKey = `${identityKey(profile.targetIdentity)}:${profile.adapter}`;
+    if (approval?.mode === "interactive") {
+      const consumed = this.options.policy.consumeAttach({
+        owner: this.options.owner,
+        scopeId: this.options.policy.currentScope ?? "",
+        profile: profileName,
+        generation: gen,
+        targetKey,
+      });
+      if (!consumed) {
+        return { ok: false, code: "E_AUTH_REQUIRED", message: "此调试操作需要用户授权" };
+      }
+      return { ok: true };
+    }
+    const entries = this.options.config.preauthorizations ?? [];
+    for (const entry of entries) {
+      if (entry.action !== "attach") continue;
+      if (
+        matchesPreauthorization(entry, {
+          workspaceRoot: this.options.root,
+          profile: profileName,
+          target: profile.targetIdentity!,
+          ...(profile.listenerIdentity === undefined ? {} : { listener: profile.listenerIdentity }),
+          ...(profile.connectionRef === undefined ? {} : { connectionRef: profile.connectionRef }),
+          now: Date.now(),
+        })
+      ) {
+        return { ok: true };
+      }
+    }
+    return { ok: false, code: "E_AUTH_REQUIRED", message: "此调试操作需要用户授权" };
+  }
+
+  private async verifyAttachIdentity(
+    profile: AttachProfile,
+  ): Promise<{ ok: true } | { ok: false; code: "E_AUTH_REVOKED" | "E_IDENTITY"; message: string }> {
+    const target = profile.targetIdentity!;
+    const liveTarget = await readProcessIdentity(target.pid);
+    if (liveTarget === undefined || liveTarget.uid !== target.uid || liveTarget.startIdentity !== target.startIdentity) {
+      return { ok: false, code: "E_IDENTITY", message: "target process identity changed or exited" };
+    }
+    const listener = profile.listenerIdentity;
+    if (listener === undefined) return { ok: true };
+    const liveListener = await readProcessIdentity(listener.pid);
+    if (liveListener === undefined || liveListener.uid !== listener.uid || liveListener.startIdentity !== listener.startIdentity) {
+      return { ok: false, code: "E_IDENTITY", message: "listener process identity changed or exited" };
+    }
+    const deadline = Date.now() + 2_000;
+    let matching = false;
+    while (!matching && Date.now() < deadline) {
+      const sockets = await readLoopbackListeners(profile.port);
+      matching = sockets.some((entry) => entry.pid === listener.pid && entry.uid === listener.uid);
+      if (!matching) await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!matching) {
+      return { ok: false, code: "E_IDENTITY", message: "loopback endpoint is not owned by the approved listener" };
+    }
+    return { ok: true };
+  }
+
+  private createSession(
+    identity: { owner: string; id: string; generation: number; root: string },
+    resolved: ResolvedAdapter,
+    descriptor: AdapterDescriptor,
+    connection: EstablishedConnection,
+    externalTarget = false,
+  ): DebugSession {
+    return new DebugSession({
+      identity,
+      adapter: resolved,
+      descriptor,
+      client: connection.client,
+      ...(connection.process === undefined ? {} : { process: connection.process }),
+      ...(connection.endpoint === undefined ? {} : { endpoint: connection.endpoint }),
+      startupTimeoutMs: Math.min(this.options.config.startupTimeoutMs ?? 45_000, MAX_STARTUP_TIMEOUT_MS),
+      externalTarget,
+    });
+  }
+
+  private async finishSession(session: DebugSession): Promise<{ state: State; result: CleanupResult } | undefined> {
+    const cleanup = await session.requestCleanup("startup failure");
+    session.dispose();
+    if (cleanup.adapter === "failed" || cleanup.target === "failed" || cleanup.residual.length > 0) {
+      this.residueValue = {
+        sessionId: session.sessionId,
+        adapter: session.descriptor.id,
+        state: "cleanup_failed",
+        result: cleanup,
+      };
+      return { state: "cleanup_failed", result: cleanup };
+    }
+    return undefined;
+  }
+
+  private install(session: DebugSession, resolved: ResolvedAdapter, generation: number): void {
+    this.active = { session, adapter: resolved, generation, lastActivity: Date.now() };
+    session.onCleanup((result) => {
+      if (this.active?.session !== session) return;
+      if (result.residual.length > 0 || result.adapter === "failed") {
+        this.residueValue = { sessionId: session.sessionId, adapter: resolved.id, state: "cleanup_failed", result };
+        this.residueSession = session;
+      }
+      this.active = undefined;
+      this.stopIdleTimer();
+    });
+    this.startIdleTimer();
+  }
+
+  private touch(): void {
+    if (this.active !== undefined) this.active.lastActivity = Date.now();
+  }
+
+  private startIdleTimer(): void {
+    this.stopIdleTimer();
+    const idleTimeoutMs = this.options.config.idleTimeoutMs ?? 10 * 60_000;
+    if (idleTimeoutMs <= 0) return;
+    this.idleTimer = setInterval(() => {
+      void this.checkIdle(idleTimeoutMs);
+    }, IDLE_CHECK_MS);
+    this.idleTimer.unref?.();
+  }
+
+  private async checkIdle(idleTimeoutMs: number): Promise<void> {
+    const active = this.active;
+    if (active === undefined) return;
+    if (Date.now() - active.lastActivity < idleTimeoutMs) return;
+    await this.terminate();
+  }
+
+  private stopIdleTimer(): void {
+    if (this.idleTimer !== undefined) clearInterval(this.idleTimer);
+    this.idleTimer = undefined;
+  }
+
+  private async runGuardedCleanup(session: DebugSession, reason: string): Promise<CleanupResult> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.cleaning = promise;
+    try {
+      return await session.requestCleanup(reason);
+    } finally {
+      this.cleaning = undefined;
+      resolve();
+    }
+  }
+}
+
+export function createService(options: ServiceOptions): DebugService {
+  return new DebugService(options);
+}

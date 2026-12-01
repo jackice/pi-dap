@@ -1,0 +1,253 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { createDapExtension } from "../../src/pi/bridge.js";
+
+const fixturePath = fileURLToPath(new URL("../fixtures/fake-dap-adapter.mjs", import.meta.url));
+
+interface Harness {
+  pi: FakePi;
+  tool: ToolDefinitionLike;
+  agentDir: string;
+  root: string;
+  commands: Map<string, (args: string, ctx: FakeContext) => Promise<void>>;
+}
+
+interface FakeContext {
+  cwd: string;
+  isProjectTrusted(): boolean;
+  hasUI: boolean;
+  ui: {
+    confirm(title: string, message: string): Promise<boolean>;
+    notify(message: string, level?: string): void;
+  };
+  signal?: AbortSignal;
+  notifications: string[];
+}
+
+interface ToolDefinitionLike {
+  name: string;
+  defaultActive?: boolean;
+  prepareLoadout?: (loadout: unknown) => { hiddenDeclarations?: readonly string[] } | undefined;
+  execute: (
+    id: string,
+    params: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+    onUpdate: unknown,
+    ctx: unknown,
+  ) => Promise<{ content: Array<{ type: string; text: string }>; details?: unknown; isError?: boolean }>;
+}
+
+class FakePi {
+  readonly events = new EventBus();
+  readonly tools = new Map<string, ToolDefinitionLike>();
+  readonly handlers = new Map<string, Array<(event: unknown, ctx: unknown) => Promise<void>>>();
+  activeTools: string[] = ["read", "bash"];
+  flag = false;
+
+  registerTool(tool: ToolDefinitionLike): void {
+    this.tools.set(tool.name, tool);
+  }
+
+  registerCommand(name: string, definition: { handler: (args: string, ctx: FakeContext) => Promise<void> }): void {
+    this.commands.set(name, definition.handler);
+  }
+
+  readonly commands = new Map<string, (args: string, ctx: FakeContext) => Promise<void>>();
+
+  registerFlag(): void {
+    // no-op
+  }
+
+  getFlag(): boolean {
+    return this.flag;
+  }
+
+  on(event: string, handler: (event: unknown, ctx: unknown) => Promise<void>): () => void {
+    const list = this.handlers.get(event) ?? [];
+    list.push(handler);
+    this.handlers.set(event, list);
+    return () => undefined;
+  }
+
+  getActiveTools(): string[] {
+    return [...this.activeTools];
+  }
+
+  setActiveTools(names: string[]): void {
+    this.activeTools = [...names];
+  }
+
+  getCommands(): Array<{ name: string; sourceInfo: { source: string; path: string } }> {
+    return [];
+  }
+
+  async fire(event: string, payload: unknown, ctx: FakeContext): Promise<void> {
+    for (const handler of this.handlers.get(event) ?? []) await handler(payload, ctx);
+  }
+}
+
+class EventBus {
+  private readonly listeners = new Map<string, Array<(data: unknown) => void>>();
+
+  on(channel: string, handler: (data: unknown) => void): () => void {
+    const list = this.listeners.get(channel) ?? [];
+    list.push(handler);
+    this.listeners.set(channel, list);
+    return () => {
+      const current = this.listeners.get(channel) ?? [];
+      this.listeners.set(channel, current.filter((entry) => entry !== handler));
+    };
+  }
+
+  emit(channel: string, data: unknown): void {
+    for (const handler of this.listeners.get(channel) ?? []) handler(data);
+  }
+}
+
+async function harness(config?: Record<string, unknown>): Promise<Harness> {
+  const root = await mkdtemp(join(tmpdir(), "pi-dap-bridge-"));
+  const agentDir = await mkdtemp(join(tmpdir(), "pi-dap-agent-"));
+  if (config !== undefined) await writeFile(join(agentDir, "dap.json"), JSON.stringify(config), "utf8");
+  await writeFile(join(root, "main.py"), "print('hi')\n", "utf8");
+  const pi = new FakePi();
+  createDapExtension({ agentDir, enabled: true })(pi as never);
+  const tool = pi.tools.get("debug");
+  if (tool === undefined) throw new Error("debug tool not registered");
+  return { pi, tool, agentDir, root, commands: pi.commands };
+}
+
+function context(root: string): FakeContext {
+  const notifications: string[] = [];
+  return {
+    cwd: root,
+    isProjectTrusted: () => true,
+    hasUI: true,
+    signal: new AbortController().signal,
+    notifications,
+    ui: {
+      confirm: async () => true,
+      notify: (message) => notifications.push(message),
+    },
+  };
+}
+
+function host(bus: EventBus, scopeId: string, eligible = true): void {
+  let confirmed = false;
+  bus.on("pi-dap:policy:v1:reconcile", (data) => {
+    if (typeof data !== "object" || data === null) return;
+    const record = data as Record<string, unknown>;
+    if (record.scopeId !== scopeId) return;
+    confirmed = true;
+    (record.reply as (value: unknown) => void)({ scopeId, enabled: Boolean(record.eligible) });
+  });
+  bus.on("pi-dap:policy:v1:check", (data) => {
+    if (typeof data !== "object" || data === null) return;
+    const record = data as Record<string, unknown>;
+    if (record.scopeId !== scopeId) return;
+    (record.reply as (value: unknown) => void)({ scopeId, eligible: confirmed && eligible });
+  });
+}
+
+function reconcile(bus: EventBus, scopeId: string, eligible = true): void {
+  bus.emit("pi-dap:policy:v1:reconcile", { scopeId, eligible, reply: () => undefined });
+}
+
+describe("Pi bridge", () => {
+  it("registers an inactive tool with a hidden declaration", async () => {
+    const { tool } = await harness();
+    expect(tool.defaultActive).toBe(false);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+  });
+
+  it("denies execution without a host reconcile", async () => {
+    const { tool, root } = await harness();
+    const result = await tool.execute("id", { action: "status" }, undefined, undefined, context(root));
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("disabled");
+  });
+
+  it("enables after reconcile and /dap on, then reports status", async () => {
+    const { pi, tool, root, commands } = await harness({
+      adapters: { python: { command: [process.execPath, fixturePath] } },
+    });
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await commands.get("dap")!("on", ctx);
+    expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+    const status = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
+    expect(status.isError).toBeUndefined();
+    expect(status.content[0]?.text).toContain("state: terminated");
+  });
+
+  it("launches through the tool and terminates the owned process", async () => {
+    const { pi, tool, root, commands } = await harness({
+      adapters: { python: { command: [process.execPath, fixturePath] } },
+    });
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await commands.get("dap")!("on", ctx);
+    const launched = await tool.execute(
+      "id",
+      { action: "launch", adapter: "python", program: join(root, "main.py"), args: [], breakpoints: [{ file: join(root, "main.py"), line: 2 }] },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(launched.isError).toBeUndefined();
+    expect(launched.content[0]?.text).toContain("launch — status: ok");
+    expect(launched.details).toMatchObject({ kind: "pi-dap", version: 1, action: "launch" });
+    const busy = await tool.execute("id", { action: "launch", adapter: "python", program: join(root, "main.py") }, undefined, undefined, ctx);
+    expect(busy.isError).toBe(true);
+    expect(busy.content[0]?.text).toContain("E_BUSY");
+    const terminated = await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+    expect(terminated.content[0]?.text).toContain("adapter: released");
+  });
+
+  it("requires confirmation for evaluate and honors revocation", async () => {
+    const { pi, tool, root, commands } = await harness({
+      adapters: { python: { command: [process.execPath, fixturePath] } },
+    });
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await commands.get("dap")!("on", ctx);
+    await tool.execute(
+      "id",
+      { action: "launch", adapter: "python", program: join(root, "main.py"), args: [] },
+      undefined,
+      undefined,
+      ctx,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const threads = await tool.execute("id", { action: "threads" }, undefined, undefined, ctx);
+    expect(threads.isError).toBeUndefined();
+    const stack = await tool.execute("id", { action: "stack_trace", thread: 1 }, undefined, undefined, ctx);
+    const handle = /\[([0-9a-f-]+)\]/.exec(stack.content[0]?.text ?? "")?.[1];
+    expect(handle).toBeDefined();
+    const evaluated = await tool.execute(
+      "id",
+      { action: "evaluate", handle, expression: "x + 1" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(evaluated.isError).toBeUndefined();
+    expect(evaluated.content[0]?.text).toContain("42");
+
+    const scopeBack = new Promise<void>((resolve) => {
+      const off = pi.events.on("pi-dap:policy:v1:changed", () => {
+        off();
+        resolve();
+      });
+    });
+    reconcile(pi.events, "scope-2", false);
+    await Promise.race([scopeBack, new Promise((resolve) => setTimeout(resolve, 100))]);
+    const afterRevoke = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
+    expect(afterRevoke.isError).toBe(true);
+  });
+});

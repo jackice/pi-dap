@@ -1,0 +1,138 @@
+import { mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { AdapterResolver } from "../../src/adapters/resolve.js";
+import type { DapConfig, Preauthorization } from "../../src/config.js";
+import { DebugPolicy } from "../../src/core/policy.js";
+import { DebugService } from "../../src/core/service.js";
+import type { ProcessIdentityConfig } from "../../src/config.js";
+
+async function root(): Promise<string> {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), "pi-dap-auth-")));
+  await writeFile(join(dir, "main.py"), "print(1)\n", "utf8");
+  return dir;
+}
+
+function service(rootDir: string, config: DapConfig, trusted = true): DebugService {
+  return new DebugService({
+    owner: "auth",
+    root: rootDir,
+    agentDir: rootDir,
+    trusted,
+    config,
+    resolver: new AdapterResolver({ env: process.env, pathDirs: [] }),
+    policy: new DebugPolicy(),
+  });
+}
+
+const identity: ProcessIdentityConfig = {
+  uid: typeof process.getuid === "function" ? process.getuid() : 501,
+  pid: process.pid,
+  startIdentity: "not-the-real-start-identity",
+};
+
+function attachConfig(overrides: Partial<DapConfig> = {}): DapConfig {
+  return {
+    profiles: {
+      target: {
+        request: "attach",
+        adapter: "python",
+        host: "127.0.0.1",
+        port: 5678,
+        listen: true,
+        targetIdentity: identity,
+        connectionRef: "ref",
+      },
+    },
+    ...overrides,
+  };
+}
+
+describe("service authorization", () => {
+  it("denies attach without interactive or preauthorized approval", async () => {
+    const dir = await root();
+    const result = await service(dir, attachConfig()).attach({ action: "attach", profile: "target" }, { mode: "preauthorized" });
+    expect(result.status).toBe("denied");
+    expect(result.code).toBe("E_AUTH_REQUIRED");
+  });
+
+  it("denies expired, mismatched and missing preauthorizations", async () => {
+    const dir = await root();
+    const base: Preauthorization = {
+      action: "attach",
+      workspaceRoot: dir,
+      profile: "target",
+      expiresAt: new Date(Date.now() - 1_000).toISOString(),
+      targetIdentity: identity,
+      connectionRef: "ref",
+    };
+    const expired = await service(dir, attachConfig({ preauthorizations: [base] })).attach(
+      { action: "attach", profile: "target" },
+      { mode: "preauthorized" },
+    );
+    expect(expired.status).toBe("denied");
+    const wrongProfile = await service(dir, attachConfig({ preauthorizations: [{ ...base, expiresAt: new Date(Date.now() + 60_000).toISOString(), profile: "other" }] })).attach(
+      { action: "attach", profile: "target" },
+      { mode: "preauthorized" },
+    );
+    expect(wrongProfile.status).toBe("denied");
+    const wrongRef = await service(dir, attachConfig({ preauthorizations: [{ ...base, expiresAt: new Date(Date.now() + 60_000).toISOString(), connectionRef: "other" }] })).attach(
+      { action: "attach", profile: "target" },
+      { mode: "preauthorized" },
+    );
+    expect(wrongRef.status).toBe("denied");
+  });
+
+  it("rejects attach when the approved target identity changed", async () => {
+    const dir = await root();
+    const config = attachConfig({
+      preauthorizations: [
+        {
+          action: "attach",
+          workspaceRoot: dir,
+          profile: "target",
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+          targetIdentity: identity,
+          connectionRef: "ref",
+        },
+      ],
+    });
+    const result = await service(dir, config).attach({ action: "attach", profile: "target" }, { mode: "preauthorized" });
+    expect(result.status).toBe("denied");
+    expect(result.code).toBe("E_IDENTITY");
+  });
+
+  it("blocks P1 attach adapters and non-loopback endpoints", async () => {
+    const dir = await root();
+    const go = attachConfig({
+      profiles: { target: { request: "attach", adapter: "go", host: "127.0.0.1", port: 1, targetIdentity: identity, connectionRef: "r" } },
+    });
+    expect((await service(dir, go).attach({ action: "attach", profile: "target" }, { mode: "preauthorized" })).status).toBe("unsupported");
+    const remote = attachConfig({
+      profiles: { target: { request: "attach", adapter: "python", host: "10.0.0.2", port: 1, targetIdentity: identity, connectionRef: "r" } },
+    });
+    expect((await service(dir, remote).attach({ action: "attach", profile: "target" }, { mode: "preauthorized" })).status).toBe("denied");
+  });
+
+  it("rejects programs and cwd outside the workspace", async () => {
+    const dir = await root();
+    const outside = await realpath(await mkdtemp(join(tmpdir(), "pi-dap-outside-")));
+    await writeFile(join(outside, "evil.py"), "print(1)\n", "utf8");
+    const result = await service(dir, {}).launch({ action: "launch", adapter: "python", program: join(outside, "evil.py") });
+    expect(result.status).toBe("denied");
+    const cwd = await service(dir, {}).launch({ action: "launch", adapter: "python", program: join(dir, "main.py"), cwd: outside });
+    expect(cwd.status).toBe("denied");
+  });
+
+  it("rejects untrusted workspaces and unknown adapters", async () => {
+    const dir = await root();
+    const untrusted = await service(dir, {}, false).launch({ action: "launch", adapter: "python", program: join(dir, "main.py") });
+    expect(untrusted.status).toBe("denied");
+    expect(untrusted.code).toBe("E_UNTRUSTED");
+    const unsupported = await service(dir, {}).launch({ action: "launch", adapter: "java", program: join(dir, "main.py") });
+    expect(unsupported.status).toBe("unsupported");
+    const unknown = await service(dir, {}).launch({ action: "launch", adapter: "unknown", program: join(dir, "main.py") });
+    expect(unknown.status).toBe("unsupported");
+  });
+});

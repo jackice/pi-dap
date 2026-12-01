@@ -1,0 +1,127 @@
+# Acceptance report — P0 (2026-12-01)
+
+Environment: macOS 26.7.3 (Darwin 25.6.0) arm64, Node v25.9.0, Pi SDK 1.7.0.
+
+This report records what was executed locally. Anything not executed is marked `NOT_RUN`; no silent skips.
+
+## G0 — environment and static evidence
+
+| Item | Result | Evidence |
+|---|---|---|
+| Pi SDK version | PASS | `node_modules/@earendil-works/pi-coding-agent/package.json` 1.7.0, sha256 `032cb167937cb453b3d3d8565ce1e4d91cc05ccbaa01169a4794988373477583` |
+| Extension types | PASS | `dist/core/extensions/types.d.ts` sha256 `d519fff2a095a6f1691cb1556d7fe0427b64eb18d4761076e4146b992af1fb3c`; contains `registerTool`, `prepareLoadout`, `ToolRenderContext.state`, `events`, lifecycle hooks |
+| Event bus | PASS | `dist/core/event-bus.d.ts` sha256 `f5c564db4c983eb68de08a12769f45fc45727da25ce9889388a61b8b1d3a862d` |
+| Extension load order | PASS | `discoverAndLoadExtensions([pi-dap, dap-host-policy])` and reversed both return 0 errors with the real SDK loader (13 loaded extensions incl. built-ins) |
+| Node | PASS | v25.9.0 |
+| Python / debugpy | PASS | Python 3.14.7, debugpy 1.8.22 (uv venv at `fixtures/python/.venv`) |
+| Delve | PASS | 1.27.2, `$Id: 360e7b2181d3da54115aaee4f569954bca95cfe3`, built from `github.com/go-delve/delve/cmd/dlv@latest` |
+| lldb-dap | PASS | `/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap`, LLVM 21.0.0 |
+| vscode-js-debug | PASS | 1.140.0, commit `6a598e2d98591b84e5184351c1750f0eab9b4e67`, built with `gulp dapDebugServer` |
+| Java / JDK | NOT_RUN | P1, JDK 17 present but the P1 bridge is out of P0 scope |
+| Windows | NOT_RUN | P2 |
+| Linux x64 | NOT_RUN | no Linux host in this environment |
+
+### Adapter matrix (16 candidate rows)
+
+| Path | Status | Notes |
+|---|---|---|
+| macOS arm64 / Python / launch | PASS | real debugpy fixture, breakpoint + locals + evaluate |
+| macOS arm64 / Python / attach | PASS | controlled reverse connect (`listen: true`), target identity + connectionRef, detach leaves target alive |
+| Linux x64 / Python / launch | NOT_RUN | no Linux host |
+| Linux x64 / Python / attach | NOT_RUN | no Linux host |
+| macOS arm64 / Go / launch | PASS | package-directory launch, goroutine stack, locals |
+| macOS arm64 / Go / attach | P1 | rejected by `E_UNSUPPORTED` |
+| Linux x64 / Go / launch | NOT_RUN | no Linux host |
+| Linux x64 / Go / attach | P1 | rejected |
+| macOS arm64 / Rust / launch | PASS | lldb-dap debug binary, locals |
+| macOS arm64 / Rust / attach | P1 | rejected |
+| Linux x64 / Rust / launch | NOT_RUN | no Linux host |
+| Linux x64 / Rust / attach | P1 | rejected |
+| macOS arm64 / Node / launch | PASS | single target; js-debug internal child connection per ADR-001 |
+| macOS arm64 / Node / attach | P1 | rejected |
+| macOS arm64 / Node / TS source map | PASS | compiled fixture, breakpoint maps back to `src/main.ts:7` |
+| Linux x64 / Node / launch | NOT_RUN | no Linux host |
+
+Linux rows are NOT_RUN and block a cross-platform release claim until executed.
+
+## G1 — unit / protocol / mock
+
+Command: `npx vitest run`.
+
+| Suite | Result |
+|---|---|
+| `test/protocol` framing + client | PASS (8) |
+| `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth | PASS (36) |
+| `test/integration` mock adapter session lifecycle + 100-cycle stress | PASS (15) |
+| `test/e2e` real adapters | PASS (6) |
+
+Total: 65 tests, 0 failures.
+
+## G2 — real fixtures
+
+| Fixture | Evidence |
+|---|---|
+| Python launch | `test/e2e/python.test.ts`: stop on entry, breakpoint at `main.py:3`, locals `a=2,b=3,total=5`, evaluate `a*b=6`, stdout `result=5` |
+| Python attach | `test/e2e/python-attach.test.ts`: target PID/start identity verified, breakpoint at `attach_target.py:9`, locals, detach leaves target alive |
+| Go launch | `test/e2e/go.test.ts`: package directory launch, breakpoint at `main.go:6`, locals `a=2,b=3`, evaluate `a+b=5` |
+| Rust launch | `test/e2e/rust.test.ts`: debug binary, breakpoint at `src/main.rs:2`, locals |
+| Node launch | `test/e2e/node.test.ts`: breakpoint at `main.js:2`, locals |
+| Node + TS source map | `test/e2e/node-sourcemap.test.ts`: breakpoint requested at `src/main.ts:7`, stack maps to the TS source |
+
+## G3 — fault and UI coverage
+
+| ID | Status | Evidence |
+|---|---|---|
+| DT02 handshake delay | PASS | `slow-launch` fixture; launch response deferred until configurationDone |
+| DT03 early stop / failed handshake | PASS | stopped-before-response and adapter-exit fixtures |
+| DT04 framing fragmentation/UTF-8/oversize/duplicate length | PASS | `test/protocol/client.test.ts` |
+| DT05 ordering/late response/abort | PASS | protocol tests |
+| DT06 breakpoint replacement incl. empty set | PASS | integration test asserts wire `setBreakpoints:[3,7]`, `[7,12]`, `[]` |
+| DT07 continue/step/pause | PASS | test asserts running/stopped and stale handles |
+| DT08 stale handles | PASS | integration + unit |
+| DT10 evaluate authorization | PASS | bridge test: first call denied, approved retry works; revocation test |
+| DT11 reverse request rejection | PASS | runInTerminal and startDebugging rejection tests |
+| DT12 TCP endpoint discovery | PASS | Go and Node real TCP launches |
+| DT13 unsupported attach | PASS | service-auth test rejects Go attach |
+| DT14 terminate/cleanup | PASS | integration cleanup + cleanup_failed stub test |
+| DT15 concurrent launch | PASS | second launch returns `E_BUSY`; single owner enforced |
+| DT16 output flood / handles | PASS | flood test (128 KiB ring, lost + truncated), 2048 handle cap unit test |
+| DT19 missing adapter / untrusted | PASS | unit tests |
+| DT20 lifecycle pressure (100x) | PASS | 100 start/cleanup cycles, zero residual adapter processes |
+| DT21 CLI/SDK/RPC session switch | NOT_RUN | requires a real Pi TUI/SDK session |
+| DT23 PID reuse / endpoint rebind | PARTIAL | identity comparison is implemented and unit-tested with a changed start identity; live PID-reuse race not executed |
+| DT24 cleanup_failed + shared cleanup | PARTIAL | cleanup failure and residual evidence tested; concurrent cleanup retry not stress-tested |
+| DT25 stopped-before-response / no continued | PASS | deferred launch response and successful continue without a `continued` event |
+| DT26 role revocation | PARTIAL | bridge reconcile revocation tested; real Pi role switch NOT_RUN |
+| DT27 breakpoint timeout / stale cursor | PARTIAL | full-set resend and stale handles tested; adapter timeout-after-apply not fixture-tested |
+| DT28 package manifest | PASS | clean tarball install (below) |
+| DT29 compaction/resume replay | NOT_RUN | requires real Pi session |
+| DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
+| DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
+| DT32 bridge load order | PARTIAL | SDK loader accepts both extension orders with zero errors; live TUI session/reconcile behavior not exercised |
+| U01–U08 | PARTIAL | pi-ui DebugView unit suite + renderer fallback/rich tests PASS; real PTY/provider compaction probes NOT_RUN |
+| DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
+| DU01b | NOT_RUN | real PTY card verification not executed |
+| DU02/DU03 | PARTIAL | snapshots are immutable details; no live runtime in View. PTY flood/history verification NOT_RUN |
+
+## G4 — packaging
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | PASS |
+| `npm run build` | PASS |
+| `npm run lint` | PASS with intentional control-regex warnings only |
+| `npm pack --dry-run` | PASS, 105 files, no sources/tests |
+| clean install of `jackice-pi-dap-0.1.0.tgz` with Pi SDK 1.7.0 + typebox | PASS, root import exposes `createDapExtension`, `DebugService`, `DebugPolicy`, `DEBUG_PARAMETERS` |
+| no `@earendil-works/pi-tui` import or dependency | PASS (`grep` over `src`, `dist`, `package.json`) |
+| pi-ui 0.9.3 tarball + `views/debug` | PASS, `DEBUG_VIEW_API_VERSION === 1`, rich render OK |
+| performance bench | PASS: warm forward p95 0.16 ms (200 samples), adapter spawn p95 0.89 ms (10 samples) |
+
+## Known deviations requiring approval
+
+1. **JS internal child session (ADR-001).** vscode-js-debug 1.140.0 sends `startDebugging` for single-target Node launch. P0 accepts that specific request and uses the child connection as the single root transport. True multi-target routing is still P1.
+2. **Python attach topology (ADR-002).** debugpy does not dial a `debugpy.listen()` debuggee; P0 uses `listen: true` with a cooperating target that calls `debugpy.connect()`. Ordinary `debugpy.listen` attach is rejected as unsupported.
+
+## Release status
+
+P0 is acceptable for macOS arm64 only. A cross-platform release requires executing the Linux rows, the real Pi TUI/provider gates (DT21, DT29, DT32, DU01b), and the outstanding fault rows (DT23, DT24 concurrency, DT27). G4 is otherwise clean.
