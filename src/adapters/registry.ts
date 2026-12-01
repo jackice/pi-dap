@@ -28,6 +28,7 @@ export interface AttachRequest {
   cwd: string;
   /** PID attach（P1）；存在时不使用 host/port。 */
   pid?: number;
+  sourcePaths?: readonly string[];
   /** true 时由 adapter 监听固定端口，目标侧主动 connect；false 时连接已存在的监听。 */
   listen?: boolean;
 }
@@ -181,7 +182,13 @@ export const ADAPTERS: Readonly<Record<AdapterId, AdapterDescriptor>> = {
     extensions: [".java"],
     connectMode: "tcp",
     commands: [],
-    attachSupported: false,
+    attachSupported: true,
+    attachArguments: (request) => ({
+      request: "attach",
+      hostName: request.host,
+      port: request.port,
+      ...(request.sourcePaths === undefined ? {} : { sourcePaths: [...request.sourcePaths] }),
+    }),
     launchArguments: (request) => ({
       request: "launch",
       ...(request.java?.mainClass === undefined ? {} : { mainClass: request.java.mainClass }),

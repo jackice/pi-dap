@@ -68,7 +68,7 @@ describe.runIf(existsSync(jdtlsHome) && existsSync(javaDebugPlugin) && existsSyn
       expect(terminated.status).toBe("ok");
     } finally {
       await rm(out, { recursive: true, force: true });
-      await rm(dataDir, { recursive: true, force: true });
+      await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   }, 180_000);
 });

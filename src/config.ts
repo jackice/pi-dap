@@ -54,6 +54,7 @@ export interface AttachProfile {
   targetIdentity?: ProcessIdentityConfig;
   listenerIdentity?: ProcessIdentityConfig;
   connectionRef?: string;
+  sourcePaths?: string[];
 }
 
 export type Profile = LaunchProfile | AttachProfile;
@@ -265,6 +266,10 @@ function parseProfile(name: string, value: unknown, diagnostics: string[]): Prof
   const targetIdentity = parseIdentity(value.targetIdentity);
   const listenerIdentity = parseIdentity(value.listenerIdentity);
   const connectionRef = typeof value.connectionRef === "string" ? value.connectionRef : undefined;
+  if (value.sourcePaths !== undefined && !isStringArray(value.sourcePaths)) {
+    diagnostics.push(`profiles.${name}: sourcePaths must be a string array`);
+    return undefined;
+  }
   return {
     request: "attach",
     adapter,
@@ -274,6 +279,7 @@ function parseProfile(name: string, value: unknown, diagnostics: string[]): Prof
     ...(targetIdentity === undefined ? {} : { targetIdentity }),
     ...(listenerIdentity === undefined ? {} : { listenerIdentity }),
     ...(connectionRef === undefined ? {} : { connectionRef }),
+    ...(value.sourcePaths === undefined ? {} : { sourcePaths: value.sourcePaths }),
   };
 }
 

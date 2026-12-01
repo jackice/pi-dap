@@ -1,10 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- Java JDWP attach through JDT LS + java-debug; external target survives detach.
+- Java launch verified with Maven (`target/classes`) and Gradle (`build/classes/java/main`) fixtures.
+- Java attach profiles accept `sourcePaths` for frame source lookup.
+
 ## 0.3.0
 
 - P1: Java launch through JDT LS + java-debug with isolated data dir and owned JDT LS process.
 - Java profiles: `mainClass`, `classPaths`, `modulePaths`, `sourcePaths`.
-- Verified on macOS arm64 with a plain `javac` fixture; Maven/Gradle and Java attach remain NOT_RUN.
+- Java launch verified on macOS arm64 with plain `javac`, Maven and Gradle fixtures.
+- Java JDWP attach through JDT LS + java-debug; external target survives detach.
 
 ## 0.2.0
 

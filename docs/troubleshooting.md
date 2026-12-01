@@ -47,6 +47,16 @@ Do not use blanket `kill` commands. External targets are never signalled by this
 - `java.javaDebugPlugin` must point to `com.microsoft.java.debug.plugin-*.jar` from the java-debug VSIX.
 - If `vscode.java.startDebugSession` is missing, the java-debug bundle was not loaded; the bridge appends it to a generated JDT LS config copy, so check the jar path and that the JDT LS `config_*` directory exists.
 
+## Java JDWP attach
+
+Start the target with a loopback JDWP listener, for example:
+
+```bash
+java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:5005 -cp out com.example.App
+```
+
+Use a Java attach profile with `host`/`port`, `targetIdentity`, `listenerIdentity`, `connectionRef` and `sourcePaths`. The target is never signalled by pi-dap; detach leaves it alive.
+
 ## Java stack frames have no source location
 
 Set `sourcePaths` in the Java launch profile (e.g. `["src"]`). Without an imported JDT LS project, java-debug cannot infer source roots from `classPaths` alone.

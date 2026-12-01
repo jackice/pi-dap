@@ -248,7 +248,7 @@ export class DebugService {
         ]);
       }
     } else {
-      if (profile.adapter !== "python" && profile.adapter !== "node") {
+      if (profile.adapter !== "python" && profile.adapter !== "node" && profile.adapter !== "java") {
         return failed("unsupported", this.state(), "E_UNSUPPORTED", [`${profile.adapter} endpoint attach is not implemented`]);
       }
       if (input.adapter !== undefined && normalizeAdapterId(input.adapter) !== profile.adapter) {
@@ -276,6 +276,9 @@ export class DebugService {
     const cwdResult = await this.resolveCwd(undefined);
     if (!cwdResult.ok) return failed("denied", this.state(), cwdResult.code, [cwdResult.message]);
 
+    if (profile.adapter === "java") {
+      return this.attachJava(profile, profileName, breakpoints.map, mapping.rules, mapping.mapping);
+    }
     const resolved = await this.options.resolver.resolve(profile.adapter);
     if (resolved === undefined || resolved.command.length === 0) {
       return failed("unavailable", this.state(), "E_ADAPTER", [`no ${profile.adapter} debug adapter found`]);
@@ -309,6 +312,76 @@ export class DebugService {
     this.install(session, resolved, generation);
     const snapshot = session.snapshot();
     return ok(snapshot.state, snapshot, [`attached to ${profileName} (${profile.connectionRef})`]);
+  }
+
+  private async attachJava(
+    profile: AttachProfile,
+    profileName: string,
+    breakpoints: Readonly<Record<string, readonly number[]>>,
+    pathRules: readonly PathRule[] | undefined,
+    pathMapping: CompiledPathMapping | undefined,
+  ): Promise<DebugResult<SessionSnapshot>> {
+    if (this.options.config.java?.jdtlsHome === undefined || this.options.config.java?.javaDebugPlugin === undefined) {
+      return failed("unavailable", this.state(), "E_JDTLS", ["java.jdtlsHome and java.javaDebugPlugin must be configured"]);
+    }
+    const jdtls = await startJdtls({
+      root: this.options.root,
+      agentDir: this.options.agentDir,
+      config: this.options.config.java,
+    });
+    if (!jdtls.ok) return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
+    const generation = ++this.generationValue;
+    const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
+    let socket;
+    try {
+      socket = await connectLoopback(jdtls.session.port, 5_000);
+    } catch (error) {
+      await jdtls.session.dispose();
+      return failed("unavailable", this.state(), "E_JDTLS", [error instanceof Error ? error.message : String(error)]);
+    }
+    const client = new DapClient(
+      streamsTransport(socket, socket, () => {
+        socket.end();
+        socket.destroy();
+      }),
+    );
+    const resolved: ResolvedAdapter = { id: "java", command: [], source: "config" };
+    const descriptor = adapterFor("java");
+    const session = this.createSession(
+      identity,
+      resolved,
+      descriptor,
+      {
+        client,
+        endpoint: { host: "127.0.0.1", port: jdtls.session.port },
+        descriptor,
+        ...(jdtls.session.process === undefined ? {} : { process: jdtls.session.process }),
+      },
+      true,
+    );
+    const attachArgs = descriptor.attachArguments?.({
+      host: profile.host ?? "127.0.0.1",
+      port: profile.port ?? 0,
+      pathMappings: pathRules ?? [],
+      cwd: this.options.root,
+      ...(profile.pid === undefined ? {} : { pid: profile.pid }),
+      ...(profile.sourcePaths === undefined
+        ? {}
+        : { sourcePaths: profile.sourcePaths.map((entry) => (entry.startsWith("/") ? entry : join(this.options.root, entry))) }),
+    }) ?? {};
+    const handshake = await session.startAttach(
+      { cwd: this.options.root, breakpoints },
+      attachArgs,
+      pathMapping,
+    );
+    if (handshake.status !== "ok") {
+      const cleanup = await this.finishSession(session);
+      await jdtls.session.dispose();
+      return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+    }
+    this.install(session, resolved, generation, jdtls.session.dispose);
+    const snapshot = session.snapshot();
+    return ok(snapshot.state, snapshot, [`attached to ${profileName} (${profile.connectionRef ?? "java"})`]);
   }
 
   async execute(input: DebugToolInput): Promise<DebugResult<unknown>> {

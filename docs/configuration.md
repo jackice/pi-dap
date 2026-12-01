@@ -48,6 +48,16 @@
       "sourcePaths": ["src"],
       "cwd": "."
     },
+    "java-attach": {
+      "request": "attach",
+      "adapter": "java",
+      "host": "127.0.0.1",
+      "port": 5005,
+      "targetIdentity": { "uid": 501, "pid": 4242, "startIdentity": "Mon Dec  1 12:00:00 2026" },
+      "listenerIdentity": { "uid": 501, "pid": 4242, "startIdentity": "Mon Dec  1 12:00:00 2026" },
+      "connectionRef": "java-worker-1",
+      "sourcePaths": ["src/main/java"]
+    },
     "node-inspect": {
       "request": "attach",
       "adapter": "node",
@@ -108,7 +118,7 @@ An unmappable debugger path is shown as-is while the breakpoint stays unverified
 
 Interactive approval binds owner, scope, profile, adapter, target identity, and generation, and is consumed once. Headless use requires a matching preauthorization: exact workspace root, profile, `expiresAt`, and target identity. Wildcards are not supported.
 
-Java launch uses JDT LS with the java-debug plugin. The latest JDT LS snapshot requires Java 25; the bridge creates an isolated data dir per workspace and appends the java-debug bundle to a generated copy of the JDT LS config. `sourcePaths` is required for stack frame source lookup on plain `javac` projects.
+Java attach uses a loopback JDWP endpoint; `targetIdentity`/`listenerIdentity` must match the JVM owning the listener and `sourcePaths` is required for frame source lookup. Java launch uses JDT LS with the java-debug plugin. The latest JDT LS snapshot requires Java 25; the bridge creates an isolated data dir per workspace and appends the java-debug bundle to a generated copy of the JDT LS config. `sourcePaths` is required for stack frame source lookup on plain `javac` projects.
 
 Node attach uses a loopback inspector endpoint; `listenerIdentity` must match the process that owns the listener. PID profiles (`pid`) are mutually exclusive with `host`/`port`. They require `targetIdentity.pid` to equal the profile pid and `connectionRef`; no listener identity is used. Go attach requires a debug build (`go build -gcflags=all=-N -l`) so line breakpoints exist.
 
