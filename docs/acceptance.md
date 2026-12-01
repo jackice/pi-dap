@@ -33,25 +33,26 @@ This report records what was executed locally. Anything not executed is marked `
 | Linux aarch64 / Python / attach | PASS | controlled reverse connect in container |
 | Linux x64 / Python / attach | NOT_RUN | amd64 emulation only |
 | macOS arm64 / Go / launch | PASS | package-directory launch, goroutine stack, locals |
-| macOS arm64 / Go / attach | NOT_RUN | PID attach implemented; macOS verification pending |
+| macOS arm64 / Go / attach (PID) | PASS | debug build, Delve PID attach, breakpoint, locals, detach keeps target |
 | Linux aarch64 / Go / launch | PASS | docker with `--privileged --init`, Delve 1.27.2 |
 | Linux aarch64 / Go / attach (PID) | PASS | debug build `-gcflags=all=-N -l`, pause+sync+continue, locals, detach keeps target |
 | Linux x64 / Go / launch | NOT_RUN | Delve `input/output error` under amd64 emulation |
 | Linux x64 / Go / attach | P1 | rejected |
 | macOS arm64 / Rust / launch | PASS | lldb-dap debug binary, locals |
-| macOS arm64 / Rust / attach | NOT_RUN | PID attach implemented; macOS verification pending |
+| macOS arm64 / Rust / attach (PID) | PASS | Xcode lldb-dap PID attach, breakpoint, locals, detach keeps target |
 | Linux aarch64 / Rust / launch | PASS | lldb-vscode LLVM 14 in container |
 | Linux aarch64 / Rust / attach (PID) | PASS | lldb-dap attach by PID, breakpoint at `attach.rs:5`, locals, detach keeps target |
 | Linux x64 / Rust / launch | NOT_RUN | lldb launch fails under amd64 emulation |
 | Linux x64 / Rust / attach | P1 | rejected |
 | macOS arm64 / Node / launch | PASS | single target; js-debug internal child connection per ADR-001 |
-| macOS arm64 / Node / attach | P1 | rejected |
+| macOS arm64 / Node / attach | PASS | inspect endpoint, listener identity, breakpoint, locals, detach keeps target |
 | macOS arm64 / Node / TS source map | PASS | compiled fixture, breakpoint maps back to `src/main.ts:7` |
 | Linux aarch64 / Node / launch | PASS | js-debug 1.140.0 built in container |
+| Linux aarch64 / Node / attach | PASS | inspect endpoint attach, identity check, breakpoint, locals |
 | Linux aarch64 / Node / TS source map | PASS | compiled fixture maps to `src/main.ts:7` |
 | Linux x64 / Node / launch | NOT_RUN | amd64 emulation only |
 
-Linux aarch64 rows are PASS. Linux x64 is still NOT_RUN; the available amd64 container is emulated on an arm64 host and cannot run ptrace-based adapters.
+macOS arm64 and Linux aarch64 rows are PASS, including Go/Rust PID attach. Linux x64 is still NOT_RUN; the available amd64 container is emulated on an arm64 host and cannot run ptrace-based adapters.
 
 ## G1 — unit / protocol / mock
 
@@ -62,9 +63,9 @@ Command: `npx vitest run` on macOS and Linux aarch64; both 70/70.
 | `test/protocol` framing + client | PASS (8) |
 | `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth/retry | PASS (42) |
 | `test/integration` mock adapter lifecycle + breakpoint timeout + cleanup retry + stress | PASS (18) |
-| `test/e2e` real adapters | PASS (8 on Linux; 6 on macOS, PID attach skipped) |
+| `test/e2e` real adapters | PASS (9 on Linux; 7 on macOS, Go/Rust PID attach opt-in) |
 
-Total: 76 tests; macOS 74 pass + 2 skipped, Linux aarch64 76 pass.
+Total: 77 tests; macOS 75 pass + 2 skipped, Linux aarch64 77 pass.
 
 ## G2 — real fixtures
 

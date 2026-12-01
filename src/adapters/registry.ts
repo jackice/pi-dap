@@ -140,7 +140,15 @@ export const NODE_ADAPTER: AdapterDescriptor = {
   connectMode: "tcp",
   commands: [["js-debug-adapter"]],
   tcpArgs: (args, port) => [...args, String(port), "127.0.0.1"],
-  attachSupported: false,
+  attachSupported: true,
+  attachArguments: (request) => ({
+    request: "attach",
+    type: "pwa-node",
+    address: request.host,
+    port: request.port,
+    sourceMaps: true,
+    resolveSourceMapLocations: ["**", "!**/node_modules/**"],
+  }),
   clientCapabilities: { supportsStartDebuggingRequest: true },
   endpointLogPattern: /Debug server listening at\s+.*?:(\d+)/i,
   launchArguments: (request) => ({

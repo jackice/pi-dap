@@ -216,8 +216,9 @@ export interface LoopbackListenerInfo {
 export async function readLoopbackListeners(port: number): Promise<LoopbackListenerInfo[]> {
   if (!Number.isInteger(port) || port <= 0) return [];
   try {
+    const lsof = process.platform === "darwin" ? "/usr/sbin/lsof" : "/usr/bin/lsof";
     const { stdout } = await promisify(execFile)(
-      "/usr/sbin/lsof",
+      lsof,
       ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN", "-Fpcun"],
       { timeout: 5_000 },
     );

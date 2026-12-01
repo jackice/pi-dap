@@ -171,7 +171,7 @@ export class DebugService {
         ]);
       }
     } else {
-      if (profile.adapter !== "python") {
+      if (profile.adapter !== "python" && profile.adapter !== "node") {
         return failed("unsupported", this.state(), "E_UNSUPPORTED", [`${profile.adapter} endpoint attach is not implemented`]);
       }
       if (input.adapter !== undefined && normalizeAdapterId(input.adapter) !== profile.adapter) {

@@ -36,7 +36,7 @@ async function startTarget(): Promise<{ child: ChildProcess; pid: number }> {
   return { child, pid };
 }
 
-describe.runIf(process.platform === "linux")("P1 Go PID attach", () => {
+describe.runIf(process.platform === "linux" || process.env.PI_DAP_P1_ATTACH === "1")("P1 Go PID attach", () => {
   it("attaches by PID, hits a breakpoint and detaches without killing the target", async () => {
     const target = await startTarget();
     const identity = await readProcessIdentity(target.pid);
@@ -134,7 +134,7 @@ async function startRustTarget(): Promise<{ child: ChildProcess; pid: number }> 
   return { child, pid };
 }
 
-describe.runIf(process.platform === "linux")("P1 Rust PID attach", () => {
+describe.runIf(process.platform === "linux" || process.env.PI_DAP_P1_ATTACH === "1")("P1 Rust PID attach", () => {
   it("attaches by PID with lldb-dap and leaves the target alive", async () => {
     const target = await startRustTarget();
     const identity = await readProcessIdentity(target.pid);
