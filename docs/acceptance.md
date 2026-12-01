@@ -19,7 +19,7 @@ This report records what was executed locally. Anything not executed is marked `
 | vscode-js-debug | PASS | 1.140.0, commit `6a598e2d98591b84e5184351c1750f0eab9b4e67`, built with `gulp dapDebugServer` |
 | Java / JDK | NOT_RUN | P1, JDK 17 present but the P1 bridge is out of P0 scope |
 | Windows | NOT_RUN | P2 |
-| Linux aarch64 (container) | PASS | native arm64 Debian 12, privileged + init; full suite 70/70 and all adapter rows |
+| Linux aarch64 (container) | PASS | native arm64 Debian 12, privileged + init; full suite 88 passed + 2 skipped, incl. Java launch/attach |
 | Linux x64 | NOT_RUN | `pi-lsp-linux` amd64 image runs under emulation; Delve/lldb ptrace fails there |
 
 ### Adapter matrix (16 candidate rows)

@@ -2,6 +2,9 @@
 
 ## 0.4.1
 
+- Linux aarch64 Java launch/attach verified with JDK 25 + JDT LS + java-debug.
+- Fix root thread cache repopulation so PID attach still works after stop cache invalidation.
+
 - Fix stale thread cache after stop, so `continue` after `pause` no longer returns `E_THREAD_STATE`.
 - `output` waits briefly for the first non-telemetry event when the ring is empty; PTY output card now non-empty.
 

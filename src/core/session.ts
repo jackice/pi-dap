@@ -444,11 +444,13 @@ export class DebugSession {
       for (const entry of raw.slice(0, MAX_THREAD_LIMIT)) {
         if (!isObject(entry) || typeof entry.id !== "number") continue;
         const known = this.threads.get(entry.id);
-        threads.push({
+        const info: ThreadInfo = {
           id: entry.id,
           name: typeof entry.name === "string" ? entry.name : `thread ${entry.id}`,
           stopped: known?.stopped ?? this.defaultThreadState(entry.id),
-        });
+        };
+        threads.push(info);
+        this.threads.set(entry.id, info);
         directory.set(entry.id, { raw: entry.id });
       }
     } catch {
