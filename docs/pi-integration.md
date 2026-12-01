@@ -33,6 +33,7 @@ Reverse load order: put `-e dist/index.js` before the host policy.
 | host policy + pi-dap, no `--dap` | `[]` | no debug declaration, model answers `no-debug` |
 | pi-dap + `--dap`, no host bridge | `[]` | no debug declaration even with the flag |
 | reversed extension load order | `["debug"]` on both calls | same enabled behavior |
+| `PI_DAP_HOST_ROLE=restricted` | `[]` | restricted role stays hidden even with `--dap` |
 
 The captured tool result message contains `content` with the model text plus a `details` object. Providers that serialize the whole message would see it; Pi's built-in serializers are expected to project `content` only (static evidence in `pi-ai`). A real provider request probe (local HTTP OpenAI/Anthropic endpoint) remains NOT_RUN; this probe uses a faux provider and therefore does not prove provider-specific serialization.
 

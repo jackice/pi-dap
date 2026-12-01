@@ -100,7 +100,7 @@ Total: 72 tests, 0 failures on macOS and Linux aarch64.
 | DT23 PID reuse / endpoint rebind | PASS | approved target identity is rejected when start identity or uid changes |
 | DT24 cleanup_failed + shared cleanup | PASS | cleanup failure, residual evidence, shared cleanup promise, cleanup gate, bounded retry and service-level next-launch-after-retry |
 | DT25 stopped-before-response / no continued | PASS | deferred launch response and successful continue without a `continued` event |
-| DT26 role revocation | PARTIAL | bridge reconcile revocation tested; real Pi role switch NOT_RUN |
+| DT26 role revocation | PARTIAL | real Pi restricted role declares `[]`; bridge revocation tested; real worker allowlist NOT_RUN |
 | DT27 breakpoint timeout / stale cursor | PASS | timed-out breakpoint marked unknown, sync resends full set, last removal sends `[]`, stale revisions and cross-action cursors rejected |
 | DT28 package manifest | PASS | clean tarball install (below) |
 | DT29 compaction/resume replay | PARTIAL | bridge revokes and cleans up on `session_before_compact`; real provider payload/replay NOT_RUN |
