@@ -692,6 +692,39 @@ export class DebugSession {
     }
   }
 
+  hasVisibleOutput(): boolean {
+    const slice = this.output.read(this.output.startOffset, 1024);
+    return slice.chunks.some((chunk) => chunk.stream !== "telemetry" && chunk.text.length > 0);
+  }
+
+  /** 等待第一条非 telemetry 输出，供 output 查询在事件到达前短暂等待。 */
+  waitForOutput(timeoutMs: number): Promise<boolean> {
+    if (this.hasVisibleOutput()) return Promise.resolve(true);
+    const { promise, resolve } = Promise.withResolvers<boolean>();
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve(this.hasVisibleOutput());
+    }, Math.max(1, timeoutMs));
+    timer.unref?.();
+    const onOutput = (payload: { stream: OutputStream }): void => {
+      if (payload.stream === "telemetry") return;
+      cleanup();
+      resolve(true);
+    };
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      this.events.off("output", onOutput);
+      this.events.off("terminated", onTerminated);
+    };
+    const onTerminated = (): void => {
+      cleanup();
+      resolve(this.hasVisibleOutput());
+    };
+    this.events.on("output", onOutput);
+    this.events.on("terminated", onTerminated);
+    return promise;
+  }
+
   readOutput(cursor: string | undefined, limit: number): DebugResult<{ text: string; lost: boolean; truncated: boolean; nextCursor?: string }> {
     const from = cursor === undefined ? this.output.startOffset : Number(cursor);
     if (!Number.isFinite(from)) return failed("stale", this.stateValue, "E_CURSOR", ["output cursor is invalid"]);
@@ -1165,6 +1198,7 @@ export class DebugSession {
   }
 
   private markThreadsStopped(): void {
+    this.threadCache = [];
     for (const [id, thread] of this.threads) {
       this.threads.set(id, { ...thread, stopped: this.defaultThreadState(id) });
     }
@@ -1178,6 +1212,7 @@ export class DebugSession {
   }
 
   private markThreadsRunning(): void {
+    this.threadCache = [];
     for (const [id, thread] of this.threads) this.threads.set(id, { ...thread, stopped: "running" });
   }
 

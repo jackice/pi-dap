@@ -456,8 +456,14 @@ export class DebugService {
         }
         return session.evaluate(input.handle, input.expression);
       }
-      case "output":
-        return session.readOutput(input.cursor, input.limit ?? 4 * 1024);
+      case "output": {
+        const first = session.readOutput(input.cursor, input.limit ?? 4 * 1024);
+        if (first.status === "ok" && (first.data as { text?: string } | undefined)?.text === "") {
+          const arrived = await session.waitForOutput(500);
+          if (arrived) return session.readOutput(input.cursor, input.limit ?? 4 * 1024);
+        }
+        return first;
+      }
       default:
         return failed("error", session.state, "E_INPUT", [`unknown action: ${String(input.action)}`]);
     }

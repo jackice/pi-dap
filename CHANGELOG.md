@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- Fix stale thread cache after stop, so `continue` after `pause` no longer returns `E_THREAD_STATE`.
+- `output` waits briefly for the first non-telemetry event when the ring is empty; PTY output card now non-empty.
+
 ## 0.4.0
 
 - Java JDWP attach through JDT LS + java-debug; external target survives detach.

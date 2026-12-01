@@ -54,9 +54,16 @@ Also observed on a 130×200 PTY, all eleven cards fit on one screen:
 - `debug variables` ✓ (real value preview)
 - `debug set_breakpoint` ✓ (`main.py:3`)
 - `debug continue`, `debug status`, `debug terminate`
-- `debug output` ✓ but empty: the fixture had not flushed its final print before the output call.
+- `debug output` ✓ non-empty: `[stdout] started` (output TUI scenario, 5ms).
 
 ## Limits
 
-- Not yet captured in PTY: stopped-state launch card (pause card shows stopped), attach card, non-empty output card.
+- Stopped-state launch card and attach card remain NOT_RUN.
 - The exit code and raw tmux transcript are intentionally not committed; the commands above reproduce them.
+
+## Non-empty output card
+
+`test/pi/fake-tui-output-provider.mjs` + `fixtures/python/tui_output.py` run launch → threads → pause → continue → output → terminate. The output card shows `[stdout] started`. Fixes required:
+
+- thread cache is cleared on stop/continue so a `continue` after `pause` does not see stale `running` state;
+- `output` waits up to 500ms for the first non-telemetry output event when the ring is empty.

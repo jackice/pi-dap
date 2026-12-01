@@ -119,7 +119,7 @@ Total: 87 tests; macOS 85 pass + 2 skipped, Linux aarch64 sees Java tests skippe
 | DT32 bridge load order | PARTIAL | real Pi 1.7.0: both load orders declare `debug` only when enabled; no-bridge and no-`--dap` stay hidden; `/dap` command, role switch, reload NOT_RUN |
 | U01–U08 | PARTIAL | DebugView suite/fallback/rich PASS; real faux + OpenAI payloads hide `details`; U06 1000 render/discard retained spread 0 MiB; U07 warm p95 0.000 ms; OpenAI/Anthropic/Responses serializers hide `details`; compaction and PTY probes NOT_RUN |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
-| DU01b | PARTIAL | real tmux PTY: launch/status/threads/stack/scopes/variables/set_breakpoint/continue/terminate cards via real debugpy; stopped/attach/non-empty output NOT_RUN |
+| DU01b | PARTIAL | real tmux PTY: launch/status/threads/stack/scopes/variables/set_breakpoint/continue/output/terminate cards via real debugpy; non-empty output PASS; stopped launch/attach NOT_RUN |
 | DU02/DU03 | PARTIAL | 1000 stored details snapshots immutable and bounded; 1000-card DebugView heap retention 0 MiB; no live runtime; provider-flood/1000-history PTY NOT_RUN |
 
 ## G4 — packaging
