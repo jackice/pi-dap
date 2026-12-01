@@ -56,6 +56,12 @@ export interface LaunchHandshake {
   stopOnEntry: boolean;
   breakpoints: Readonly<Record<string, readonly number[]>>;
   pathRules?: readonly PathRule[];
+  java?: {
+    mainClass?: string;
+    classPaths?: readonly string[];
+    modulePaths?: readonly string[];
+    sourcePaths?: readonly string[];
+  };
 }
 
 export interface AttachHandshake {
@@ -179,6 +185,7 @@ export class DebugSession {
       cwd: handshake.cwd,
       stopOnEntry: handshake.stopOnEntry,
       pathMappings: handshake.pathRules ?? [],
+      ...(handshake.java === undefined ? {} : { java: handshake.java }),
     }), handshake.breakpoints);
   }
 

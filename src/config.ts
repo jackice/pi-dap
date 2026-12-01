@@ -21,6 +21,18 @@ export interface LaunchProfile {
   args?: string[];
   cwd?: string;
   pathMappings?: RawPathMapping[];
+  mainClass?: string;
+  classPaths?: string[];
+  modulePaths?: string[];
+  sourcePaths?: string[];
+}
+
+export interface JavaConfig {
+  jdtlsHome?: string;
+  javaDebugPlugin?: string;
+  javaHome?: string;
+  dataDir?: string;
+  vmArgs?: string[];
 }
 
 export interface ProcessIdentityConfig {
@@ -62,6 +74,7 @@ export interface DapConfig {
   idleTimeoutMs?: number;
   startupTimeoutMs?: number;
   masonBin?: string;
+  java?: JavaConfig;
   adapters?: Partial<Record<AdapterId, AdapterOverride>>;
   profiles?: Record<string, Profile>;
   preauthorizations?: Preauthorization[];
@@ -126,6 +139,16 @@ export function parseConfig(value: unknown): { config: DapConfig; diagnostics: s
   if (startup !== undefined) config.startupTimeoutMs = startup;
   else if (value.startupTimeoutMs !== undefined) diagnostics.push("startupTimeoutMs is out of range");
   if (typeof value.masonBin === "string" && value.masonBin.length > 0) config.masonBin = value.masonBin;
+  if (isRecord(value.java)) {
+    const java: JavaConfig = {};
+    for (const key of ["jdtlsHome", "javaDebugPlugin", "javaHome", "dataDir"] as const) {
+      if (typeof value.java[key] === "string" && value.java[key].length > 0) java[key] = value.java[key] as string;
+    }
+    if (isStringArray(value.java.vmArgs)) java.vmArgs = value.java.vmArgs;
+    config.java = java;
+  } else if (value.java !== undefined) {
+    diagnostics.push("java must be an object");
+  }
 
   const adapters: DapConfig["adapters"] = {};
   if (isRecord(value.adapters)) {
@@ -201,12 +224,32 @@ function parseProfile(name: string, value: unknown, diagnostics: string[]): Prof
       diagnostics.push(`profiles.${name}: cwd must be a string`);
       return undefined;
     }
+    if (value.mainClass !== undefined && typeof value.mainClass !== "string") {
+      diagnostics.push(`profiles.${name}: mainClass must be a string`);
+      return undefined;
+    }
+    if (value.classPaths !== undefined && !isStringArray(value.classPaths)) {
+      diagnostics.push(`profiles.${name}: classPaths must be a string array`);
+      return undefined;
+    }
+    if (value.modulePaths !== undefined && !isStringArray(value.modulePaths)) {
+      diagnostics.push(`profiles.${name}: modulePaths must be a string array`);
+      return undefined;
+    }
+    if (value.sourcePaths !== undefined && !isStringArray(value.sourcePaths)) {
+      diagnostics.push(`profiles.${name}: sourcePaths must be a string array`);
+      return undefined;
+    }
     return {
       request: "launch",
       adapter,
       ...(value.program === undefined ? {} : { program: value.program }),
       ...(value.args === undefined ? {} : { args: value.args }),
       ...(value.cwd === undefined ? {} : { cwd: value.cwd }),
+      ...(value.mainClass === undefined ? {} : { mainClass: value.mainClass }),
+      ...(value.classPaths === undefined ? {} : { classPaths: value.classPaths }),
+      ...(value.modulePaths === undefined ? {} : { modulePaths: value.modulePaths }),
+      ...(value.sourcePaths === undefined ? {} : { sourcePaths: value.sourcePaths }),
       ...(pathMappings === undefined ? {} : { pathMappings }),
     };
   }

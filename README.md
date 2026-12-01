@@ -2,7 +2,7 @@
 
 Runtime debugging for Pi via the Debug Adapter Protocol (DAP): launch or attach to a real process, set source breakpoints, step, inspect threads/stack/scopes/variables, evaluate approved expressions, read bounded output, and terminate safely.
 
-P0 scope: Python (debugpy), Go (Delve), Rust (lldb-dap), Node/JavaScript (vscode-js-debug). P1 adds Go/Rust PID attach and Node inspect-endpoint attach; Java and multi-target debugging remain P1. macOS arm64 and Linux are the supported platforms; Windows is not yet supported.
+P0 scope: Python (debugpy), Go (Delve), Rust (lldb-dap), Node/JavaScript (vscode-js-debug). P1 adds Go/Rust PID attach, Node inspect-endpoint attach, and Java launch through JDT LS + java-debug. Java attach, Maven/Gradle GJ and multi-target debugging remain pending. macOS arm64 and Linux are the supported platforms; Windows is not yet supported.
 
 ## Install
 

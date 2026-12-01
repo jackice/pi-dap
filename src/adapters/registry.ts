@@ -13,6 +13,12 @@ export interface LaunchRequest {
   cwd: string;
   stopOnEntry: boolean;
   pathMappings: readonly PathRule[];
+  java?: {
+    mainClass?: string;
+    classPaths?: readonly string[];
+    modulePaths?: readonly string[];
+    sourcePaths?: readonly string[];
+  };
 }
 
 export interface AttachRequest {
@@ -176,7 +182,17 @@ export const ADAPTERS: Readonly<Record<AdapterId, AdapterDescriptor>> = {
     connectMode: "tcp",
     commands: [],
     attachSupported: false,
-    launchArguments: () => ({}),
+    launchArguments: (request) => ({
+      request: "launch",
+      ...(request.java?.mainClass === undefined ? {} : { mainClass: request.java.mainClass }),
+      ...(request.java?.classPaths === undefined ? {} : { classPaths: [...request.java.classPaths] }),
+      ...(request.java?.modulePaths === undefined ? {} : { modulePaths: [...request.java.modulePaths] }),
+      ...(request.java?.sourcePaths === undefined ? {} : { sourcePaths: [...request.java.sourcePaths] }),
+      cwd: request.cwd,
+      ...(request.args.length === 0 ? {} : { args: [...request.args] }),
+      stopOnEntry: request.stopOnEntry,
+      console: "internalConsole",
+    }),
   },
 };
 

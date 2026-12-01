@@ -5,10 +5,14 @@ import { adapterFor, detectAdapter, normalizeAdapterId, type AdapterDescriptor, 
 import type { AdapterResolver, ResolvedAdapter } from "../adapters/resolve.js";
 import { establishConnection, type EstablishedConnection } from "../adapters/transport.js";
 import { readLoopbackListeners, readProcessIdentity } from "../platform/process.js";
+import { startJdtls } from "../platform/jdtls.js";
+import { connectLoopback } from "../platform/socket.js";
+import { DapClient, streamsTransport } from "../protocol/client.js";
 import {
   MAX_STARTUP_TIMEOUT_MS,
   type AttachProfile,
   type DapConfig,
+  type LaunchProfile,
   type Profile,
 } from "../config.js";
 import { canonicalize, compilePathMappings, displayPath, isInside, type CompiledPathMapping } from "./paths.js";
@@ -45,6 +49,7 @@ interface ActiveSession {
   adapter: ResolvedAdapter;
   generation: number;
   lastActivity: number;
+  jdtlsDispose?: () => Promise<void>;
 }
 
 const MAX_ARGS = 64;
@@ -85,11 +90,9 @@ export class DebugService {
     const profileEntry = input.profile === undefined ? undefined : this.options.config.profiles?.[input.profile];
     const profile = profileEntry?.request === "launch" ? profileEntry : undefined;
     const adapterId = this.selectAdapter(input.adapter, profile?.adapter, input.program ?? profile?.program);
+    if (adapterId === "java") return this.launchJava(input, profile);
     if (adapterId === undefined) {
       return failed("unsupported", this.state(), "E_ADAPTER", ["cannot determine a debug adapter; pass adapter or program"]);
-    }
-    if (adapterId === "java") {
-      return failed("unsupported", this.state(), "E_UNSUPPORTED", ["Java debugging is P1 and not part of P0"]);
     }
     const cwdResult = await this.resolveCwd(input.cwd ?? profile?.cwd);
     if (!cwdResult.ok) return failed("denied", this.state(), cwdResult.code, [cwdResult.message]);
@@ -145,6 +148,80 @@ export class DebugService {
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
     this.install(session, resolved, generation);
+    return handshake;
+  }
+
+  private async launchJava(
+    input: DebugToolInput,
+    profile: LaunchProfile | undefined,
+  ): Promise<DebugResult<SessionSnapshot>> {
+    if (this.options.config.java?.jdtlsHome === undefined || this.options.config.java?.javaDebugPlugin === undefined) {
+      return failed("unavailable", this.state(), "E_JDTLS", ["java.jdtlsHome and java.javaDebugPlugin must be configured"]);
+    }
+    const mainClass = profile?.mainClass;
+    if (mainClass === undefined) {
+      return failed("denied", this.state(), "E_INPUT", ["java launch requires a profile with mainClass"]);
+    }
+    const cwdResult = await this.resolveCwd(input.cwd ?? profile?.cwd);
+    if (!cwdResult.ok) return failed("denied", this.state(), cwdResult.code, [cwdResult.message]);
+    const classPaths: string[] = (profile?.classPaths ?? []).map((entry: string) => (entry.startsWith("/") ? entry : join(this.options.root, entry)));
+    const sourcePaths: string[] = (profile?.sourcePaths ?? []).map((entry: string) => (entry.startsWith("/") ? entry : join(this.options.root, entry)));
+    const mapping = await this.prepareMapping(profile);
+    if (!mapping.ok) return failed("denied", this.state(), mapping.code, [mapping.message]);
+    const breakpoints = await this.resolveBreakpoints(input.breakpoints);
+    if (!breakpoints.ok) return failed(breakpoints.status, this.state(), breakpoints.code, [breakpoints.message]);
+    const jdtls = await startJdtls({
+      root: this.options.root,
+      agentDir: this.options.agentDir,
+      config: this.options.config.java,
+    });
+    if (!jdtls.ok) return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
+    const generation = ++this.generationValue;
+    const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
+    let socket;
+    try {
+      socket = await connectLoopback(jdtls.session.port, 5_000);
+    } catch (error) {
+      await jdtls.session.dispose();
+      return failed("unavailable", this.state(), "E_JDTLS", [error instanceof Error ? error.message : String(error)]);
+    }
+    const client = new DapClient(
+      streamsTransport(socket, socket, () => {
+        socket.end();
+        socket.destroy();
+      }),
+    );
+    const resolved: ResolvedAdapter = { id: "java", command: [], source: "config" };
+    const descriptor = adapterFor("java");
+    const session = this.createSession(identity, resolved, descriptor, {
+      client,
+      endpoint: { host: "127.0.0.1", port: jdtls.session.port },
+      descriptor,
+      ...(jdtls.session.process === undefined ? {} : { process: jdtls.session.process }),
+    });
+    const handshake = await session.startLaunch(
+      {
+        program: mainClass,
+        args: input.args ?? profile?.args ?? [],
+        cwd: cwdResult.cwd,
+        stopOnEntry: true,
+        breakpoints: breakpoints.map,
+        ...(mapping.rules === undefined ? {} : { pathRules: mapping.rules }),
+        java: {
+          mainClass,
+          ...(classPaths.length === 0 ? {} : { classPaths }),
+          ...(sourcePaths.length === 0 ? {} : { sourcePaths }),
+          ...(profile?.modulePaths === undefined ? {} : { modulePaths: profile.modulePaths }),
+        },
+      },
+      mapping.mapping,
+    );
+    if (handshake.status !== "ok") {
+      const cleanup = await this.finishSession(session);
+      await jdtls.session.dispose();
+      return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+    }
+    this.install(session, resolved, generation, jdtls.session.dispose);
     return handshake;
   }
 
@@ -355,6 +432,7 @@ export class DebugService {
     this.active = undefined;
     this.stopIdleTimer();
     const cleanup = await this.runGuardedCleanup(active.session, "terminate");
+    await active.jdtlsDispose?.();
     if (cleanup.adapter === "failed" || cleanup.target === "failed" || cleanup.residual.length > 0) {
       this.residueValue = {
         sessionId: active.session.sessionId,
@@ -374,6 +452,7 @@ export class DebugService {
     if (active === undefined) return;
     this.active = undefined;
     const cleanup = await this.runGuardedCleanup(active.session, reason);
+    await active.jdtlsDispose?.();
     if (cleanup.residual.length > 0) {
       this.residueValue = {
         sessionId: active.session.sessionId,
@@ -596,8 +675,13 @@ export class DebugService {
     return undefined;
   }
 
-  private install(session: DebugSession, resolved: ResolvedAdapter, generation: number): void {
-    this.active = { session, adapter: resolved, generation, lastActivity: Date.now() };
+  private install(
+    session: DebugSession,
+    resolved: ResolvedAdapter,
+    generation: number,
+    jdtlsDispose?: () => Promise<void>,
+  ): void {
+    this.active = { session, adapter: resolved, generation, lastActivity: Date.now(), ...(jdtlsDispose === undefined ? {} : { jdtlsDispose }) };
     session.onCleanup((result) => {
       if (this.active?.session !== session) return;
       if (result.residual.length > 0 || result.adapter === "failed") {
@@ -606,6 +690,7 @@ export class DebugService {
       }
       this.active = undefined;
       this.stopIdleTimer();
+      void jdtlsDispose?.();
     });
     this.startIdleTimer();
   }

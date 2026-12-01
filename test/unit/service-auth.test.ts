@@ -223,8 +223,9 @@ describe("service authorization", () => {
     const untrusted = await service(dir, {}, false).launch({ action: "launch", adapter: "python", program: join(dir, "main.py") });
     expect(untrusted.status).toBe("denied");
     expect(untrusted.code).toBe("E_UNTRUSTED");
-    const unsupported = await service(dir, {}).launch({ action: "launch", adapter: "java", program: join(dir, "main.py") });
-    expect(unsupported.status).toBe("unsupported");
+    const java = await service(dir, {}).launch({ action: "launch", adapter: "java", program: join(dir, "main.py") });
+    expect(java.status).toBe("unavailable");
+    expect(java.code).toBe("E_JDTLS");
     const unknown = await service(dir, {}).launch({ action: "launch", adapter: "unknown", program: join(dir, "main.py") });
     expect(unknown.status).toBe("unsupported");
   });

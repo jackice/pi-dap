@@ -41,6 +41,16 @@ ps -o pid,ppid,lstart,command -p <pid>
 
 Do not use blanket `kill` commands. External targets are never signalled by this extension.
 
+## JDT LS fails to start
+
+- Latest JDT LS snapshots require Java 25; set `java.javaHome` to a matching JDK.
+- `java.javaDebugPlugin` must point to `com.microsoft.java.debug.plugin-*.jar` from the java-debug VSIX.
+- If `vscode.java.startDebugSession` is missing, the java-debug bundle was not loaded; the bridge appends it to a generated JDT LS config copy, so check the jar path and that the JDT LS `config_*` directory exists.
+
+## Java stack frames have no source location
+
+Set `sourcePaths` in the Java launch profile (e.g. `["src"]`). Without an imported JDT LS project, java-debug cannot infer source roots from `classPaths` alone.
+
 ## Delve reports "could not find statement" on attach
 
 The target was built optimized. Rebuild with debug info:

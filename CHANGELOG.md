@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- P1: Java launch through JDT LS + java-debug with isolated data dir and owned JDT LS process.
+- Java profiles: `mainClass`, `classPaths`, `modulePaths`, `sourcePaths`.
+- Verified on macOS arm64 with a plain `javac` fixture; Maven/Gradle and Java attach remain NOT_RUN.
+
 ## 0.2.0
 
 - P1: Go and Rust PID attach with target identity + preauthorization; verified on macOS arm64 and Linux aarch64.
