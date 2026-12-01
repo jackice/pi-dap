@@ -96,7 +96,7 @@ Total: 72 tests, 0 failures on macOS and Linux aarch64.
 | DT16 output flood / handles | PASS | flood test (128 KiB ring, lost + truncated), telemetry excluded from model text, 2048 handle cap unit test |
 | DT19 missing adapter / untrusted | PASS | unit tests |
 | DT20 lifecycle pressure (100x) | PASS | 100 start/cleanup cycles, zero residual adapter processes |
-| DT21 CLI/SDK/RPC session switch | PARTIAL | bridge `session_tree`/`session_start`/shutdown revoke, clean up and hide the tool; real RPC/TUI switch NOT_RUN |
+| DT01 main-session declaration | PASS | real Pi 1.7.0 + faux provider: enabled declares `debug`, disabled and no-bridge declare `[]` |
 | DT23 PID reuse / endpoint rebind | PASS | approved target identity is rejected when start identity or uid changes |
 | DT24 cleanup_failed + shared cleanup | PASS | cleanup failure, residual evidence, shared cleanup promise, cleanup gate, bounded retry and service-level next-launch-after-retry |
 | DT25 stopped-before-response / no continued | PASS | deferred launch response and successful continue without a `continued` event |
@@ -106,11 +106,11 @@ Total: 72 tests, 0 failures on macOS and Linux aarch64.
 | DT29 compaction/resume replay | PARTIAL | bridge revokes and cleans up on `session_before_compact`; real provider payload/replay NOT_RUN |
 | DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
 | DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
-| DT32 bridge load order | PARTIAL | SDK loader accepts both orders with zero errors; real Pi 1.7.0 startup loads the host extension without errors; live TUI reconcile/session switch not exercised |
-| U01–U08 | PARTIAL | pi-ui DebugView unit suite + renderer fallback/rich tests PASS; real PTY/provider compaction probes NOT_RUN |
+| DT32 bridge load order | PARTIAL | real Pi 1.7.0: both load orders declare `debug` only when enabled; no-bridge and no-`--dap` stay hidden; `/dap` command, role switch, reload NOT_RUN |
+| U01–U08 | PARTIAL | pi-ui DebugView suite + renderer fallback/rich PASS; real Pi faux-provider declaration PASS; real provider serialization and PTY compaction probes NOT_RUN |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
 | DU01b | NOT_RUN | real PTY card verification not executed |
-| DU02/DU03 | PARTIAL | snapshots are immutable details; no live runtime in View. PTY flood/history verification NOT_RUN |
+| DU02/DU03 | PARTIAL | immutable details and no live runtime in View; PTY flood/history verification NOT_RUN |
 
 ## G4 — packaging
 
