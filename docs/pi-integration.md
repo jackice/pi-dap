@@ -12,8 +12,8 @@ Enabled (host policy + pi-dap + `--dap`):
 
 ```bash
 rm -f /tmp/pi-dap-capture.jsonl
-PI_DAP_CAPTURE=/tmp/pi-dap-capture.jsonl pi \
-  --agent-dir /tmp/pi-dap-agent --no-extensions \
+PI_CODING_AGENT_DIR=/tmp/pi-dap-agent PI_DAP_CAPTURE=/tmp/pi-dap-capture.jsonl pi \
+  --no-extensions \
   -e test/pi/fake-provider.mjs \
   -e ../dotfiles/pi/.pi/agent/extensions/dap-host-policy.ts \
   -e dist/index.js \
@@ -44,8 +44,8 @@ The captured tool result message contains `content` with the model text plus a `
 ```bash
 PI_DAP_HTTP_CAPTURE=/tmp/pi-dap-http.jsonl PI_DAP_HTTP_PORT=18999 \
   node test/pi/fake-openai-server.mjs &
-PI_FAKE_HTTP_BASE=http://127.0.0.1:18999/v1 \
-  pi --agent-dir /tmp/pi-dap-agent --no-extensions \
+PI_CODING_AGENT_DIR=/tmp/pi-dap-agent PI_FAKE_HTTP_BASE=http://127.0.0.1:18999/v1 \
+  pi --no-extensions \
     -e "$PWD/test/pi/fake-http-provider.mjs" \
     -e "$PWD/../dotfiles/pi/.pi/agent/extensions/dap-host-policy.ts" \
     -e "$PWD/dist/index.js" \
@@ -61,3 +61,21 @@ Observed:
 | disabled | `[]` | no tool call | absent |
 
 The second enabled request contained the tool result in model-visible form only; `details` and opaque handles were not present. This satisfies U04 for the OpenAI-compatible serializer. Anthropic/Responses serializers and compaction-time provider payloads remain NOT_RUN.
+
+## Real Anthropic-messages payload
+
+`test/pi/fake-anthropic-server.mjs` implements Anthropic SSE (`message_start`, `tool_use`, `message_delta`, `message_stop`). `test/pi/fake-anthropic-provider.mjs` registers it as `anthropic-messages`.
+
+```bash
+PI_DAP_HTTP_CAPTURE=/tmp/pi-dap-anthropic.jsonl PI_DAP_HTTP_PORT=18998 \
+  node test/pi/fake-anthropic-server.mjs &
+PI_CODING_AGENT_DIR=/tmp/pi-dap-agent PI_FAKE_ANTHROPIC_BASE=http://127.0.0.1:18998 \
+  pi --no-extensions \
+    -e test/pi/fake-anthropic-provider.mjs \
+    -e ../dotfiles/pi/.pi/agent/extensions/dap-host-policy.ts \
+    -e dist/index.js \
+    --provider fake-anthropic --model fake-1 --approve --no-builtin-tools --dap \
+    -p "run debug status"
+```
+
+Observed: tools `["debug"]`; the tool result is serialized as `{"type":"tool_result","content":"status — …","is_error":false}` with no `details` and no handles. Responses API remains NOT_RUN.
