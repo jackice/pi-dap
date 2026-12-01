@@ -120,6 +120,7 @@ export interface SessionSnapshot {
   location?: SourceLocation;
   threads: ThreadInfo[];
   capabilities: string[];
+  sourceChanged?: boolean;
   lastEvent?: string;
 }
 

@@ -1,5 +1,4 @@
 import { EventEmitter } from "node:events";
-import { randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { DapClient, ProtocolError, streamsTransport } from "../protocol/client.js";
@@ -16,7 +15,6 @@ import { HandleStore } from "./handles.js";
 import { OutputRing, VALUE_PREVIEW_CHARS, boundText, clipValue, type OutputStream } from "./result.js";
 import type {
   BreakpointInfo,
-  DebugAction,
   DebugResult,
   EvaluateInfo,
   ScopeInfo,
@@ -656,6 +654,7 @@ export class DebugSession {
       ...(this.location === undefined ? {} : { location: this.location }),
       threads: this.threadList(),
       capabilities: Object.entries(this.capabilities).filter(([, value]) => value === true).map(([key]) => key),
+      ...(this.sourceChanged ? { sourceChanged: true } : {}),
       ...(this.lastEvent === undefined ? {} : { lastEvent: this.lastEvent }),
     };
   }
@@ -826,6 +825,7 @@ export class DebugSession {
           allThreadsStopped: this.allThreadsStopped,
         });
         void this.refreshTopLocation();
+        void this.hashSourceIfKnown();
         return;
       }
       case "continued":
@@ -1044,9 +1044,6 @@ export class DebugSession {
     }
   }
 
-  debugActionName(action: DebugAction): string {
-    return action;
-  }
 }
 
 function remaining(deadline: number): number {
@@ -1098,8 +1095,4 @@ function sanitizeOutput(text: string): string {
     .replace(/\u001b[P^_][^\u001b]*\u001b\\/g, "")
     .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "")
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
-}
-
-export function randomSessionId(): string {
-  return randomUUID();
 }
