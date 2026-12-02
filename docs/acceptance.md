@@ -140,6 +140,7 @@ Total: 93 tests; macOS 91 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 | `npm run build` | PASS |
 | `npm run lint` | PASS with intentional control-regex warnings only |
 | `npm pack --dry-run` | PASS, 113 files, no sources/tests |
+| npm registry publish | PASS, `@jackice/pi-dap@0.4.2` latest; dist shasum `3cf7f35cccff8d1cfc34ac2415670f3878eb772c` |
 | clean install of `jackice-pi-dap-0.4.2.tgz` with Pi SDK 1.7.0 + typebox | PASS, sha256 `bc1e11336032439e90d9acb467c8059996c743fe00351b205a7ce471eeeb0915`, 113 files; root import exposes `createDapExtension`, `DebugService`, `DebugPolicy`, `DEBUG_PARAMETERS` |
 | no `@earendil-works/pi-tui` import or dependency | PASS (`grep` over `src`, `dist`, `package.json`) |
 | pi-ui 0.9.3 tarball + `views/debug` | PASS, `DEBUG_VIEW_API_VERSION === 1`, rich render OK |
@@ -152,4 +153,4 @@ Total: 93 tests; macOS 91 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 
 ## Release status
 
-P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b and U01–U08 A/B now PASS. G0–G4 and the recorded U/DT gates are PASS; final candidate `@jackice/pi-dap@0.4.2` is packed and clean-installed. The remaining caveat is that compaction HTTP summary capture timed out, while the streamFn conversion was verified to contain no details. G4 is otherwise clean.
+P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b and U01–U08 A/B now PASS. G0–G4 and the recorded U/DT gates are PASS; `@jackice/pi-dap@0.4.2` is published to npm (latest), tarball shasum `3cf7f35cccff8d1cfc34ac2415670f3878eb772c`, and registry install verified. The remaining caveat is that compaction HTTP summary capture timed out, while the streamFn conversion was verified to contain no details. G4 is otherwise clean.
