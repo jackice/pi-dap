@@ -115,7 +115,7 @@ Total: 93 tests; macOS 91 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 | DT16 output flood / handles | PASS | flood test (128 KiB ring, lost + truncated), telemetry excluded from model text, 2048 handle cap unit test |
 | DT19 missing adapter / untrusted | PASS | unit tests |
 | DT20 lifecycle pressure (100x) | PASS | 100 start/cleanup cycles, zero residual adapter processes |
-| DT21 CLI/SDK/RPC/session switch/unload | PARTIAL | real tmux `/new`, ctrl+d exit and `/reload` clean the active debugpy adapter/target; real RPC `new_session` makes the next provider request `[]`; SDK path NOT_RUN |
+| DT21 CLI/SDK/RPC/session switch/unload | PARTIAL | real tmux `/new`, ctrl+d exit and `/reload` clean the active debugpy adapter/target; real RPC `new_session` makes the next provider request `[]`; SDK path PARTIAL: `createAgentSession` 绑定扩展后 `/dap on` 生效，`_extensionRunner.getToolDefinition("debug")` 可执行 `status`；SDK 下 `launch` 返回 `E_HANDSHAKE/transport closed` |
 | DT01 main-session declaration | PASS | real Pi 1.7.0 + faux provider: enabled declares `debug`, disabled and no-bridge declare `[]` |
 | DT23 PID reuse / endpoint rebind | PASS | approved target identity is rejected when start identity or uid changes |
 | DT24 cleanup_failed + shared cleanup | PASS | cleanup failure, residual evidence, shared cleanup promise, cleanup gate, bounded retry and service-level next-launch-after-retry |
