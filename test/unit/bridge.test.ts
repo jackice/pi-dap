@@ -107,13 +107,13 @@ class EventBus {
   }
 }
 
-async function harness(config?: Record<string, unknown>): Promise<Harness> {
+async function harness(config?: Record<string, unknown>, enabled = true): Promise<Harness> {
   const root = await mkdtemp(join(tmpdir(), "pi-dap-bridge-"));
   const agentDir = await mkdtemp(join(tmpdir(), "pi-dap-agent-"));
   if (config !== undefined) await writeFile(join(agentDir, "dap.json"), JSON.stringify(config), "utf8");
   await writeFile(join(root, "main.py"), "print('hi')\n", "utf8");
   const pi = new FakePi();
-  createDapExtension({ agentDir, enabled: true })(pi as never);
+  createDapExtension({ agentDir, enabled })(pi as never);
   const tool = pi.tools.get("debug");
   if (tool === undefined) throw new Error("debug tool not registered");
   return { pi, tool, agentDir, root, commands: pi.commands };
@@ -167,6 +167,13 @@ describe("Pi bridge", () => {
     const result = await tool.execute("id", { action: "status" }, undefined, undefined, context(root));
     expect(result.isError).toBe(true);
     expect(result.content[0]?.text).toContain("disabled");
+  });
+
+  it("does not re-enable from the startup flag on resume", async () => {
+    const { pi, tool, root } = await harness(undefined, false);
+    pi.flag = true;
+    await pi.fire("session_start", { type: "session_start", reason: "resume" }, context(root));
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
   });
 
   it("enables after reconcile and /dap on, then reports status", async () => {

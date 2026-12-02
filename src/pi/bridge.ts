@@ -136,8 +136,7 @@ class Bridge {
     this.pi.on("session_start", async (event, ctx) => {
       this.pendingIntent =
         this.options.enabled === true ||
-        this.pi.getFlag("dap") === true ||
-        (event.reason === "startup" && process.argv.includes("--dap"));
+        (event.reason === "startup" && (this.pi.getFlag("dap") === true || process.argv.includes("--dap")));
       await this.syncWithHost(ctx);
     });
     this.pi.on("session_shutdown", async () => {
