@@ -123,7 +123,7 @@ Total: 92 tests; macOS 90 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 | DT26 role revocation | PASS | real Pi restricted role declares `[]`; host `--tools read` with bridge active yields only `read` (debug excluded); bridge revocation tested; no adapter starts when hidden |
 | DT27 breakpoint timeout / stale cursor | PASS | timed-out breakpoint marked unknown, sync resends full set, last removal sends `[]`, stale revisions and cross-action cursors rejected |
 | DT28 package manifest | PASS | clean tarball install (below) |
-| DT29 compaction/resume replay | PARTIAL | real tmux `/compact`: adapter/target cleaned, next provider request `debug-absent`; in-TUI `/resume` and `/fork` also yield `debug-absent` on the next request; `/tree` picker exercised, branch summary and overflow retry NOT_RUN |
+| DT29 compaction/resume replay | PARTIAL | real tmux `/compact`: adapter/target cleaned, next provider request `debug-absent`; in-TUI `/resume` and `/fork` also yield `debug-absent` on the next request; `/tree` with branch summary yields `debug-absent` after rewind; overflow retry NOT_RUN |
 | DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
 | DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
 | DT32 bridge load order | PARTIAL | real Pi 1.7.0 tmux: both load orders declare `debug` only when enabled; no-bridge/no-`--dap` hidden; `/dap off` → `debug-absent`, `/dap on` → `debug-present`; restricted role stays absent; `/reload` preserves declaration; no-bridge + explicit `--tools debug` still declares `[]`; stale scope notification cannot re-enable; duplicate-reply NOT_RUN |
@@ -152,4 +152,4 @@ Total: 92 tests; macOS 90 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 
 ## Release status
 
-P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b now PASS including stopped launch/attach cards. A cross-platform release still requires the remaining partial gates: DT21 SDK path, DT29 tree branch summary/overflow replay, DT32 duplicate-reply, U01–U08 transcript/export and A/B. G4 is otherwise clean.
+P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b now PASS including stopped launch/attach cards. A cross-platform release still requires the remaining partial gates: DT21 SDK path, DT29 overflow retry, DT32 duplicate-reply, U01–U08 transcript/export and A/B. G4 is otherwise clean.
