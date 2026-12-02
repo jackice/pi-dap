@@ -7,7 +7,7 @@ P0 scope: Python (debugpy), Go (Delve), Rust (lldb-dap), Node/JavaScript (vscode
 ## Install
 
 ```bash
-pi install npm:@jackice/pi-dap
+pi install npm:@jackice/pi-dap@latest
 ```
 
 The extension registers a single `debug` tool that is inactive by default. A host policy bridge must be installed and must enable the tool for the current main session. Without the bridge, the tool stays undeclared and direct calls are denied.
