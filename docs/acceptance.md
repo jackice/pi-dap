@@ -69,16 +69,16 @@ macOS arm64, Linux aarch64, and Linux x64 rows are PASS, including Go/Rust PID a
 
 ## G1 — unit / protocol / mock
 
-Command: `npx vitest run` on macOS arm64, Linux aarch64, and native Linux x64. macOS now reports 89 passed + 2 skipped; the Linux runs recorded 88 + 2 before the resume regression test was added.
+Command: `npx vitest run` on macOS arm64, Linux aarch64, and native Linux x64. macOS now reports 90 passed + 2 skipped; the Linux runs recorded 88 + 2 before the resume regression test was added.
 
 | Suite | Result |
 |---|---|
 | `test/protocol` framing + client | PASS (8) |
-| `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth/retry | PASS (43) |
+| `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth/retry | PASS (44) |
 | `test/integration` mock adapter lifecycle + breakpoint timeout + cleanup retry + stress | PASS (18) |
 | `test/e2e` real adapters | PASS on all three platforms, incl. Java launch/attach/faults, Node worker/autoAttach, TS source maps; Maven/Gradle build-tool cases PASS separately on Linux x64 (TencentOS Server 4) |
 
-Total: 91 tests; macOS 89 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skipped before the resume regression test (build tools absent at the time); the two Maven/Gradle build-tool fixtures PASS separately on TencentOS x64 with Maven 3.9.16 + Gradle 9.9.3.
+Total: 92 tests; macOS 90 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skipped before the resume regression test (build tools absent at the time); the two Maven/Gradle build-tool fixtures PASS separately on TencentOS x64 with Maven 3.9.16 + Gradle 9.9.3.
 
 ## G2 — real fixtures
 
@@ -126,7 +126,7 @@ Total: 91 tests; macOS 89 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 | DT29 compaction/resume replay | PARTIAL | real tmux `/compact`: adapter/target cleaned, next provider request `debug-absent`; in-TUI `/resume` and `/fork` also yield `debug-absent` on the next request; `/tree` picker exercised, branch summary and overflow retry NOT_RUN |
 | DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
 | DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
-| DT32 bridge load order | PARTIAL | real Pi 1.7.0 tmux: both load orders declare `debug` only when enabled; no-bridge/no-`--dap` hidden; `/dap off` → `debug-absent`, `/dap on` → `debug-present`; restricted role stays absent; `/reload` preserves declaration; no-bridge + explicit `--tools debug` still declares `[]`; old-scope/duplicate-reply NOT_RUN |
+| DT32 bridge load order | PARTIAL | real Pi 1.7.0 tmux: both load orders declare `debug` only when enabled; no-bridge/no-`--dap` hidden; `/dap off` → `debug-absent`, `/dap on` → `debug-present`; restricted role stays absent; `/reload` preserves declaration; no-bridge + explicit `--tools debug` still declares `[]`; stale scope notification cannot re-enable; duplicate-reply NOT_RUN |
 | U01–U08 | PARTIAL | DebugView suite/fallback/rich PASS; real faux + OpenAI/Anthropic/Responses payloads hide `details`; U06 1000 render/discard retained spread 0 MiB; U07 warm p95 0.000 ms; real tmux stopped launch/attach and compaction probes PASS; transcript/export and A/B NOT_RUN |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
 | DU01b | PASS | real tmux PTY: launch/status/threads/stack/scopes/variables/set_breakpoint/continue/output/terminate cards via real debugpy; stopped launch (`stop entry`) and stopped attach (`stop breakpoint`) cards PASS; non-empty output PASS |

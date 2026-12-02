@@ -215,6 +215,23 @@ describe("Pi bridge", () => {
     expect(terminated.content[0]?.text).toContain("adapter: released");
   });
 
+  it("does not re-enable from a stale scope notification", async () => {
+    const { pi, tool, root, commands } = await harness();
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await commands.get("dap")!("on", ctx);
+    expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+
+    reconcile(pi.events, "scope-2", true);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+
+    reconcile(pi.events, "scope-1", true);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+    const denied = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
+    expect(denied.isError).toBe(true);
+  });
+
   it("revokes and cleans up on compaction/tree, then requires a new host scope", async () => {
     const { pi, tool, root, commands } = await harness({
       adapters: { python: { command: [process.execPath, fixturePath] } },
