@@ -17,7 +17,7 @@ This report records what was executed locally. Anything not executed is marked `
 | Delve | PASS | 1.27.2, `$Id: 360e7b2181d3da54115aaee4f569954bca95cfe3`, built from `github.com/go-delve/delve/cmd/dlv@latest` |
 | lldb-dap | PASS | `/Applications/Xcode.app/Contents/Developer/usr/bin/lldb-dap`, LLVM 21.0.0 |
 | vscode-js-debug | PASS | 1.140.0, commit `6a598e2d98591b84e5184351c1750f0eab9b4e67`, built with `gulp dapDebugServer` |
-| Java / JDK | NOT_RUN | P1, JDK 17 present but the P1 bridge is out of P0 scope |
+| Java / JDK | PASS | Temurin 25.0.5.1, JDT LS 1.64.0, java-debug 0.53.2; launch/attach/faults and Maven/Gradle build-tool fixtures PASS |
 | Windows | NOT_RUN | P2 |
 | Linux aarch64 (container) | PASS | native arm64 Debian 12, privileged + init; full suite 88 passed + 2 skipped, incl. Java launch/attach |
 | Linux x64 | PASS | native Ubuntu 24.04.3 x86_64 host; full suite 88 passed + 2 skipped, incl. Java launch/attach/faults and Go/Rust/Python/Node |
