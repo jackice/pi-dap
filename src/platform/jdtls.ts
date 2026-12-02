@@ -97,7 +97,17 @@ export async function startJdtls(options: JdtlsOptions): Promise<JdtlsResult> {
         rootPath: options.root,
         capabilities: {},
         workspaceFolders: [{ uri: rootUri, name: "workspace" }],
-        initializationOptions: { workspaceFolders: true, settings: { java: {} } },
+        initializationOptions: {
+          workspaceFolders: true,
+          settings: {
+            java: {
+              import: {
+                gradle: { enabled: false },
+                maven: { enabled: false },
+              },
+            },
+          },
+        },
       },
       Math.max(1, deadline - Date.now()),
     );

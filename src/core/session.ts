@@ -83,6 +83,7 @@ export interface AttachHandshake {
 
 const DEFAULT_CONTROL_STOP_TIMEOUT_MS = 5_000;
 const MAX_CONTROL_STOP_TIMEOUT_MS = 30_000;
+const INITIAL_STOP_GRACE_MS = 250;
 const MAX_STACK_LIMIT = 50;
 const MAX_THREAD_LIMIT = 100;
 const MAX_VARIABLE_LIMIT = 100;
@@ -271,6 +272,7 @@ export class DebugSession {
         return failed("error", this.stateValue, "E_HANDSHAKE", [error.message]);
       }
       this.transitionAfterHandshake();
+      await this.settleInitialStop(deadline);
       return ok(this.stateValue, this.snapshot());
     } finally {
       this.events.off("initialized", onInitialized);
@@ -290,6 +292,23 @@ export class DebugSession {
     if (this.stateValue === "stopped") return;
     if (this.stateValue === "terminated" || this.stateValue === "failed") return;
     if (this.stateValue === "configuring" || this.stateValue === "starting") this.transition("running");
+  }
+
+  private async settleInitialStop(deadline: number): Promise<void> {
+    if (this.stateValue !== "running") return;
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const onStop = (): void => resolve();
+    this.events.on("stopped", onStop);
+    this.events.on("terminated", onStop);
+    const timer = setTimeout(resolve, Math.max(0, Math.min(INITIAL_STOP_GRACE_MS, deadline - Date.now())));
+    timer.unref?.();
+    try {
+      await promise;
+    } finally {
+      clearTimeout(timer);
+      this.events.off("stopped", onStop);
+      this.events.off("terminated", onStop);
+    }
   }
 
   private handshakeFailure(error: unknown): DebugResult<SessionSnapshot> {

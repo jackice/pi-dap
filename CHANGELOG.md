@@ -5,6 +5,9 @@
 - Linux x64 verified on a native Ubuntu 24.04 host: full suite 88 passed + 2 skipped.
 - Java launch/JDWP attach/faults, Go/Delve, Rust/lldb-dap, Python/debugpy, and Node/js-debug all pass on Linux x64.
 - Pass `startupTimeoutMs` through to JDT LS startup so slow hosts and large Gradle workspaces can exceed the 45 s default.
+- Wait up to 250 ms for the initial stop after launch/attach, so stop-on-entry cards report `stopped` instead of racing to `running`.
+- Real tmux PTY evidence for stopped launch/attach cards, `/dap on/off`, `/reload`, restricted role, `/new`, `/compact`, and exit cleanup.
+- JDT LS starts with Gradle/Maven importers disabled; launch uses explicit classPaths/sourcePaths and no longer blocks on importer downloads.
 
 ## 0.4.1
 

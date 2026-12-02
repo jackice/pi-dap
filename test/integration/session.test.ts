@@ -203,7 +203,10 @@ describe("DebugSession control and queries", () => {
     const { session, root } = await createSession("reverse");
     try {
       await launch(session, root);
-      await waitUntil(() => session.state === "stopped", 2_000);
+      await waitUntil(
+        () => session.output.read(0, 4096).chunks.some((chunk) => chunk.text.includes("reverse-response:false")),
+        2_000,
+      );
       const text = session.output.read(0, 4096).chunks.map((chunk) => chunk.text).join("");
       expect(text).toContain("reverse-response:false");
     } finally {
@@ -215,7 +218,10 @@ describe("DebugSession control and queries", () => {
     const { session, root } = await createSession("start-debugging");
     try {
       await launch(session, root);
-      await waitUntil(() => session.state === "stopped", 2_000);
+      await waitUntil(
+        () => session.output.read(0, 4096).chunks.some((chunk) => chunk.text.includes("reverse-response:false")),
+        2_000,
+      );
       const text = session.output.read(0, 4096).chunks.map((chunk) => chunk.text).join("");
       expect(text).toContain("reverse-response:false");
     } finally {

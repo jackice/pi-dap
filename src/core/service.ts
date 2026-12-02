@@ -176,7 +176,7 @@ export class DebugService {
       root: this.options.root,
       agentDir: this.options.agentDir,
       config: this.options.config.java,
-      timeoutMs: this.options.config.startupTimeoutMs,
+      ...(this.options.config.startupTimeoutMs === undefined ? {} : { timeoutMs: this.options.config.startupTimeoutMs }),
     });
     if (!jdtls.ok) return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
     const generation = ++this.generationValue;
@@ -331,7 +331,7 @@ export class DebugService {
       root: this.options.root,
       agentDir: this.options.agentDir,
       config: this.options.config.java,
-      timeoutMs: this.options.config.startupTimeoutMs,
+      ...(this.options.config.startupTimeoutMs === undefined ? {} : { timeoutMs: this.options.config.startupTimeoutMs }),
     });
     if (!jdtls.ok) return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
     const generation = ++this.generationValue;

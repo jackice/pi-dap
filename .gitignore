@@ -7,6 +7,13 @@ coverage/
 .tools/
 fixtures/**/.venv/
 fixtures/**/target/
+fixtures/java-*/.project
+fixtures/java-*/.classpath
+fixtures/java-*/.settings/
+fixtures/java-*/.gradle/
+fixtures/java-*/.factorypath
+fixtures/java-*/build/
+fixtures/java-*/bin/
 .artifacts/
 !package-lock.json
 !fixtures/node-ts/build/

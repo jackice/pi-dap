@@ -180,3 +180,7 @@ export default function policy(pi: ExtensionAPI): void {
 ```
 
 The host is the only module that calls `setActiveTools()`. `pi-dap` registers the tool with `defaultActive: false` and hides its declaration when the policy does not allow it.
+
+## Java workspace import
+
+JDT LS is initialized with `java.import.gradle.enabled=false` and `java.import.maven.enabled=false`. Build-tool importers can block on distribution or plugin downloads and are not needed for debugging: Java launch profiles must provide `classPaths` and `sourcePaths` explicitly (for example `target/classes` or `build/classes/java/main`). This keeps Java launch deterministic across offline or slow networks.

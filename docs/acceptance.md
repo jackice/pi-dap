@@ -76,9 +76,9 @@ Command: `npx vitest run` on macOS arm64, Linux aarch64, and native Linux x64; a
 | `test/protocol` framing + client | PASS (8) |
 | `test/unit` core/config/policy/resolver/bridge/details/renderer/service-auth/retry | PASS (42) |
 | `test/integration` mock adapter lifecycle + breakpoint timeout + cleanup retry + stress | PASS (18) |
-| `test/e2e` real adapters | PASS on all three platforms, incl. Java launch/attach/faults, Node worker/autoAttach, TS source maps; Maven/Gradle build-tool cases 2 skipped on Linux x64 |
+| `test/e2e` real adapters | PASS on all three platforms, incl. Java launch/attach/faults, Node worker/autoAttach, TS source maps; Maven/Gradle build-tool cases PASS separately on Linux x64 (TencentOS Server 4) |
 
-Total: 90 tests; 88 pass + 2 skipped (Maven/Gradle build-tool fixtures).
+Total: 90 tests. Linux x64 full run: 88 pass + 2 skipped (build tools absent at the time); the two Maven/Gradle build-tool fixtures PASS separately on TencentOS x64 with Maven 3.9.16 + Gradle 9.9.3.
 
 ## G2 — real fixtures
 
@@ -90,9 +90,10 @@ Total: 90 tests; 88 pass + 2 skipped (Maven/Gradle build-tool fixtures).
 | Rust launch | `test/e2e/rust.test.ts`: debug binary, breakpoint at `src/main.rs:2`, locals |
 | Node launch | `test/e2e/node.test.ts`: breakpoint at `main.js:2`, locals |
 | Node + TS source map | `test/e2e/node-sourcemap.test.ts`: breakpoint requested at `src/main.ts:7`, stack maps to the TS source |
-| Java launch/attach | plain javac, Maven and Gradle launches; JDWP attach; data-dir isolation; missing plugin and JDK mismatch PASS; port-conflict NOT_RUN |
+| Java launch/attach | plain javac, Maven and Gradle launches; JDWP attach; data-dir isolation; missing plugin and JDK mismatch PASS; port-conflict NOT_RUN. Linux x64 Maven `target/classes` and Gradle `build/classes/java/main` build-tool fixtures PASS. |
 | Linux aarch64 all adapters | eight e2e files pass in `pi-dap-linux-arm`, including Go/Rust PID attach; see `docs/linux-container.md` |
 | Linux x64 all adapters | native Ubuntu 24.04 host, JDK 25 + JDT LS, Go/Delve, Rust/lldb-dap, Python/debugpy, Node/js-debug; full suite 88 passed + 2 skipped |
+| Linux x64 Java build tools | native TencentOS Server 4 x86_64, JDK 25 + JDT LS, Maven 3.9.16, Gradle 9.9.3; Maven and Gradle fixtures 2/2 PASS |
 
 ## G3 — fault and UI coverage
 
@@ -114,6 +115,7 @@ Total: 90 tests; 88 pass + 2 skipped (Maven/Gradle build-tool fixtures).
 | DT16 output flood / handles | PASS | flood test (128 KiB ring, lost + truncated), telemetry excluded from model text, 2048 handle cap unit test |
 | DT19 missing adapter / untrusted | PASS | unit tests |
 | DT20 lifecycle pressure (100x) | PASS | 100 start/cleanup cycles, zero residual adapter processes |
+| DT21 CLI/SDK/RPC/session switch/unload | PARTIAL | real tmux `/new` and ctrl+d exit clean the active debugpy adapter/target; extension reload keeps declaration; CLI/SDK/RPC paths NOT_RUN |
 | DT01 main-session declaration | PASS | real Pi 1.7.0 + faux provider: enabled declares `debug`, disabled and no-bridge declare `[]` |
 | DT23 PID reuse / endpoint rebind | PASS | approved target identity is rejected when start identity or uid changes |
 | DT24 cleanup_failed + shared cleanup | PASS | cleanup failure, residual evidence, shared cleanup promise, cleanup gate, bounded retry and service-level next-launch-after-retry |
@@ -121,13 +123,13 @@ Total: 90 tests; 88 pass + 2 skipped (Maven/Gradle build-tool fixtures).
 | DT26 role revocation | PARTIAL | real Pi restricted role declares `[]`; bridge revocation tested; real worker allowlist NOT_RUN |
 | DT27 breakpoint timeout / stale cursor | PASS | timed-out breakpoint marked unknown, sync resends full set, last removal sends `[]`, stale revisions and cross-action cursors rejected |
 | DT28 package manifest | PASS | clean tarball install (below) |
-| DT29 compaction/resume replay | PARTIAL | bridge revokes and cleans up on `session_before_compact`; real provider payload/replay NOT_RUN |
+| DT29 compaction/resume replay | PARTIAL | real tmux `/compact`: adapter/target cleaned, next provider request has no `debug` (`debug-absent`); resume/fork/tree/overflow retry NOT_RUN |
 | DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
 | DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
-| DT32 bridge load order | PARTIAL | real Pi 1.7.0: both load orders declare `debug` only when enabled; no-bridge and no-`--dap` stay hidden; `/dap` command, role switch, reload NOT_RUN |
-| U01–U08 | PARTIAL | DebugView suite/fallback/rich PASS; real faux + OpenAI payloads hide `details`; U06 1000 render/discard retained spread 0 MiB; U07 warm p95 0.000 ms; OpenAI/Anthropic/Responses serializers hide `details`; compaction and PTY probes NOT_RUN |
+| DT32 bridge load order | PARTIAL | real Pi 1.7.0 tmux: both load orders declare `debug` only when enabled; no-bridge/no-`--dap` hidden; `/dap off` → `debug-absent`, `/dap on` → `debug-present`; restricted role stays absent; `/reload` preserves declaration; old-scope/duplicate-reply NOT_RUN |
+| U01–U08 | PARTIAL | DebugView suite/fallback/rich PASS; real faux + OpenAI/Anthropic/Responses payloads hide `details`; U06 1000 render/discard retained spread 0 MiB; U07 warm p95 0.000 ms; real tmux stopped launch/attach and compaction probes PASS; transcript/export and A/B NOT_RUN |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
-| DU01b | PARTIAL | real tmux PTY: launch/status/threads/stack/scopes/variables/set_breakpoint/continue/output/terminate cards via real debugpy; non-empty output PASS; stopped launch/attach NOT_RUN |
+| DU01b | PASS | real tmux PTY: launch/status/threads/stack/scopes/variables/set_breakpoint/continue/output/terminate cards via real debugpy; stopped launch (`stop entry`) and stopped attach (`stop breakpoint`) cards PASS; non-empty output PASS |
 | DU02/DU03 | PARTIAL | 1000 stored details snapshots immutable and bounded; 1000-card DebugView heap retention 0 MiB; no live runtime; provider-flood/1000-history PTY NOT_RUN |
 
 ## G4 — packaging
@@ -137,8 +139,8 @@ Total: 90 tests; 88 pass + 2 skipped (Maven/Gradle build-tool fixtures).
 | `npm run typecheck` | PASS |
 | `npm run build` | PASS |
 | `npm run lint` | PASS with intentional control-regex warnings only |
-| `npm pack --dry-run` | PASS, 105 files, no sources/tests |
-| clean install of `jackice-pi-dap-0.1.0.tgz` with Pi SDK 1.7.0 + typebox | PASS, root import exposes `createDapExtension`, `DebugService`, `DebugPolicy`, `DEBUG_PARAMETERS` |
+| `npm pack --dry-run` | PASS, 113 files, no sources/tests |
+| clean install of `jackice-pi-dap-0.4.2.tgz` with Pi SDK 1.7.0 + typebox | PASS, root import exposes `createDapExtension`, `DebugService`, `DebugPolicy`, `DEBUG_PARAMETERS` |
 | no `@earendil-works/pi-tui` import or dependency | PASS (`grep` over `src`, `dist`, `package.json`) |
 | pi-ui 0.9.3 tarball + `views/debug` | PASS, `DEBUG_VIEW_API_VERSION === 1`, rich render OK |
 | performance bench | PASS: warm forward p95 0.06 ms (200 samples), adapter spawn p95 0.78 ms (10 samples), DebugView 1000 warm renders at 80/120 cols p95 0.000 ms, 1000-card heap retained spread 0 MiB |
@@ -150,4 +152,4 @@ Total: 90 tests; 88 pass + 2 skipped (Maven/Gradle build-tool fixtures).
 
 ## Release status
 
-P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. A cross-platform release still requires the real Pi TUI/provider gates (DT21, DT29, DT32, DU01b) and the remaining real Pi/provider gates. G4 is otherwise clean.
+P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b now PASS including stopped launch/attach cards. A cross-platform release still requires the remaining partial gates: DT21 CLI/SDK/RPC, DT26 worker allowlist, DT29 resume/fork/overflow replay, DT32 old-scope/duplicate-reply, U01–U08 transcript/export and A/B, and DU03 live flood/1000-history. G4 is otherwise clean.

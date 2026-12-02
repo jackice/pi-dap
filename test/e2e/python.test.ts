@@ -36,6 +36,7 @@ describe("python/debugpy fixture", () => {
         breakpoints: { [program]: [3] },
       });
       expect(launched.status, JSON.stringify(launched.warnings)).toBe("ok");
+      expect(launched.state).toBe("stopped");
       await waitUntil(() => debug.state === "stopped", 15_000);
       const threads = await debug.getThreads();
       expect(threads.status).toBe("ok");

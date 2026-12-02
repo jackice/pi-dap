@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -68,6 +68,7 @@ async function launchAndVerify(root: string, classPath: string): Promise<void> {
 describe.runIf(baseReady && hasMvn)("P1 Java Maven fixture", () => {
   it("builds with Maven and debugs target/classes", async () => {
     const root = fileURLToPath(new URL("../../fixtures/java-maven", import.meta.url));
+    cleanGenerated(root, [".project", ".classpath", ".settings", ".factorypath", "target"]);
     execFileSync(mvn, ["-q", "-DskipTests", "compile"], {
       cwd: root,
       stdio: "inherit",
@@ -80,6 +81,7 @@ describe.runIf(baseReady && hasMvn)("P1 Java Maven fixture", () => {
 describe.runIf(baseReady && existsSync(gradle))("P1 Java Gradle fixture", () => {
   it("builds with Gradle and debugs build/classes/java/main", async () => {
     const root = fileURLToPath(new URL("../../fixtures/java-gradle", import.meta.url));
+    cleanGenerated(root, [".project", ".classpath", ".settings", ".gradle", "build", "bin"]);
     execFileSync(gradle, ["--no-daemon", "-q", "build", "-x", "test"], {
       cwd: root,
       stdio: "inherit",
@@ -88,6 +90,10 @@ describe.runIf(baseReady && existsSync(gradle))("P1 Java Gradle fixture", () => 
     await launchAndVerify(root, join(root, "build", "classes", "java", "main"));
   }, 240_000);
 });
+
+function cleanGenerated(root: string, names: readonly string[]): void {
+  for (const name of names) rmSync(join(root, name), { recursive: true, force: true });
+}
 
 async function waitUntil(predicate: () => boolean, timeoutMs: number): Promise<void> {
   const deadline = Date.now() + timeoutMs;
