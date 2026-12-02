@@ -28,6 +28,7 @@ describe("Java port failure", () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "pi-dap-java-port-")));
     const port = await freePort();
     let disposed = false;
+    let receivedTimeout: number | undefined;
     const fake: JdtlsResult = {
       ok: true,
       session: {
@@ -40,6 +41,7 @@ describe("Java port failure", () => {
       },
     };
     const config: DapConfig = {
+      startupTimeoutMs: 120_000,
       java: { jdtlsHome: "/tmp", javaDebugPlugin: "/tmp/plugin.jar" },
       profiles: { app: { request: "launch", adapter: "java", mainClass: "com.example.App", classPaths: ["out"] } },
     };
@@ -51,11 +53,15 @@ describe("Java port failure", () => {
       config,
       resolver: new AdapterResolver({ env: process.env, pathDirs: [] }),
       policy: new DebugPolicy(),
-      startJdtls: async () => fake,
+      startJdtls: async (options) => {
+        receivedTimeout = options.timeoutMs;
+        return fake;
+      },
     });
     const result = await service.launch({ action: "launch", profile: "app" });
     expect(result.status).toBe("unavailable");
     expect(result.code).toBe("E_JDTLS");
     expect(disposed).toBe(true);
+    expect(receivedTimeout).toBe(120_000);
   }, 20_000);
 });

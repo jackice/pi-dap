@@ -22,6 +22,7 @@ async function launchAndVerify(root: string, classPath: string): Promise<void> {
   const source = join(root, "src", "main", "java", "com", "example", "App.java");
   const dataDir = await mkdtemp(join(tmpdir(), "pi-dap-java-build-"));
   const config: DapConfig = {
+    startupTimeoutMs: 120_000,
     java: { jdtlsHome, javaDebugPlugin, javaHome, dataDir },
     profiles: {
       app: { request: "launch", adapter: "java", mainClass: "com.example.App", classPaths: [classPath], sourcePaths: [join(root, "src", "main", "java")], cwd: root },
