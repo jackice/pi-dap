@@ -70,6 +70,7 @@ export interface Preauthorization {
 }
 
 export interface DapConfig {
+  enabled?: boolean;
   version?: number;
   ui?: "auto" | "text";
   idleTimeoutMs?: number;
@@ -125,6 +126,10 @@ export function parseConfig(value: unknown): { config: DapConfig; diagnostics: s
   const config: DapConfig = {};
   if (!isRecord(value)) return { config, diagnostics: ["dap.json root must be an object"] };
 
+  if (value.enabled !== undefined) {
+    if (typeof value.enabled === "boolean") config.enabled = value.enabled;
+    else diagnostics.push("enabled must be a boolean");
+  }
   if (value.version !== undefined) {
     if (typeof value.version === "number" && Number.isInteger(value.version)) config.version = value.version;
     else diagnostics.push("version must be an integer");

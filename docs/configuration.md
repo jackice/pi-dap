@@ -7,6 +7,7 @@
 ```jsonc
 {
   "version": 1,
+  "enabled": true,              // auto-request debugging on each real session start
   "ui": "auto",                 // "auto" | "text"
   "startupTimeoutMs": 45000,    // 1000..120000
   "idleTimeoutMs": 600000,      // <=0 disables idle cleanup
@@ -89,6 +90,14 @@
 ```
 
 Invalid entries are skipped with diagnostics; `/dap on` reports the warning count.
+
+## Activation
+
+`enabled` is a literal boolean. When `true`, each real session start asks the host policy bridge to enable `debug` without `/dap on`; the host still decides whether the session is eligible. Enabling never starts an adapter, debuggee, Java helper or JDT LS — only the first `launch`/`attach` does. Project-level `dap.json` is always ignored.
+
+Priority: host eligibility, scope, trust and cleanup barriers win; then the current session's `/dap on|off`; then SDK `enabled: true` / `--dap` (startup only for the argv fallback); then user `enabled: true`; default off. `enabled: false` only stops automatic activation — `/dap on` is still allowed and still requires host approval. The file is not watched; edits apply to the next real session start or reload. A host deny or revocation is not undone by the config; use `/dap on` to request again.
+
+Adapters, profiles and `preauthorizations` are unchanged. Automatic activation is not an attach/evaluate authorization.
 
 ## Adapters
 

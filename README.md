@@ -12,6 +12,14 @@ pi install npm:@jackice/pi-dap
 
 The extension registers a single `debug` tool that is inactive by default. A host policy bridge must be installed and must enable the tool for the current main session. Without the bridge, the tool stays undeclared and direct calls are denied.
 
+Enable it once in `~/.pi/agent/dap.json`:
+
+```json
+{ "enabled": true }
+```
+
+Every real `session_start` then requests the tool from the host; no `/dap on` is needed. The host still controls eligibility and active tools, and no adapter starts until the first real `launch`/`attach`. `/dap off` suppresses automatic activation for the rest of that session; a host denial or revocation is only cleared by an explicit `/dap on`.
+
 The optional rich UI uses `@jackice/pi-ui` (`views/debug` subpath). Without it, results fall back to plain text.
 
 ## Host policy bridge

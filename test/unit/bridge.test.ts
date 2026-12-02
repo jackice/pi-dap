@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { createDapExtension } from "../../src/pi/bridge.js";
+import { createDapExtension, type DapExtensionOptions } from "../../src/pi/bridge.js";
 
 const fixturePath = fileURLToPath(new URL("../fixtures/fake-dap-adapter.mjs", import.meta.url));
 
@@ -107,13 +107,13 @@ class EventBus {
   }
 }
 
-async function harness(config?: Record<string, unknown>, enabled = true): Promise<Harness> {
+async function harness(config?: Record<string, unknown>, enabled = true, createService?: DapExtensionOptions["createService"]): Promise<Harness> {
   const root = await mkdtemp(join(tmpdir(), "pi-dap-bridge-"));
   const agentDir = await mkdtemp(join(tmpdir(), "pi-dap-agent-"));
   if (config !== undefined) await writeFile(join(agentDir, "dap.json"), JSON.stringify(config), "utf8");
   await writeFile(join(root, "main.py"), "print('hi')\n", "utf8");
   const pi = new FakePi();
-  createDapExtension({ agentDir, enabled })(pi as never);
+  createDapExtension({ agentDir, enabled, ...(createService === undefined ? {} : { createService }) })(pi as never);
   const tool = pi.tools.get("debug");
   if (tool === undefined) throw new Error("debug tool not registered");
   return { pi, tool, agentDir, root, commands: pi.commands };
@@ -153,6 +153,37 @@ function host(bus: EventBus, scopeId: string, eligible = true): void {
 
 function reconcile(bus: EventBus, scopeId: string, eligible = true): void {
   bus.emit("pi-dap:policy:v1:reconcile", { scopeId, eligible, reply: () => undefined });
+}
+
+function serialHost(bus: EventBus, scopeId: string, serial: number, eligible = true): { replies: boolean[] } {
+  const replies: boolean[] = [];
+  bus.on("pi-dap:policy:v1:reconcile", (data) => {
+    if (typeof data !== "object" || data === null) return;
+    const record = data as Record<string, unknown>;
+    if (record.scopeId !== scopeId || record.sessionSerial !== serial) return;
+    replies.push(Boolean(record.eligible));
+  });
+  bus.on("pi-dap:policy:v1:check", (data) => {
+    if (typeof data !== "object" || data === null) return;
+    const record = data as Record<string, unknown>;
+    if (record.scopeId !== scopeId) return;
+    (record.reply as (value: unknown) => void)({ scopeId, eligible });
+  });
+  return { replies };
+}
+
+function emitSerial(bus: EventBus, scopeId: string, serial: number, eligible = true): boolean[] {
+  const replies: boolean[] = [];
+  bus.emit("pi-dap:policy:v1:reconcile", {
+    scopeId,
+    eligible,
+    sessionSerial: serial,
+    reply: (value: unknown) => {
+      const record = value as { enabled?: boolean };
+      replies.push(record.enabled === true);
+    },
+  });
+  return replies;
 }
 
 describe("Pi bridge", () => {
@@ -326,5 +357,98 @@ describe("Pi bridge", () => {
     await Promise.race([scopeBack, new Promise((resolve) => setTimeout(resolve, 100))]);
     const afterRevoke = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
     expect(afterRevoke.isError).toBe(true);
+  });
+
+  it("keeps config-sourced intent out of the legacy host handshake", async () => {
+    const { pi, tool, root } = await harness({ enabled: true }, false);
+    host(pi.events, "scope-1");
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, context(root));
+    reconcile(pi.events, "scope-1");
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+  });
+
+  it("keeps the explicit SDK path working with a legacy host", async () => {
+    const { pi, tool, root } = await harness({ enabled: false }, true);
+    host(pi.events, "scope-1");
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, context(root));
+    reconcile(pi.events, "scope-1");
+    expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+  });
+
+  it("enables from user config when the host reconciles first and a new session needs it", async () => {
+    const { pi, tool, root } = await harness(
+      { enabled: true, adapters: { python: { command: [process.execPath, fixturePath] } } },
+      false,
+    );
+    const ctx = context(root);
+    serialHost(pi.events, "scope-1", 1);
+    emitSerial(pi.events, "scope-1", 1);
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, ctx);
+    expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+  });
+
+  it("enables from user config when the extension starts the session first", async () => {
+    const { pi, tool, root } = await harness(
+      { enabled: true, adapters: { python: { command: [process.execPath, fixturePath] } } },
+      false,
+    );
+    const ctx = context(root);
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, ctx);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+    serialHost(pi.events, "scope-1", 1);
+    expect(emitSerial(pi.events, "scope-1", 1)).toEqual([true]);
+    expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+  });
+
+  it("stays hidden from user config when the host is not eligible", async () => {
+    const { pi, tool, root } = await harness({ enabled: true }, false);
+    const ctx = context(root);
+    serialHost(pi.events, "scope-1", 1, false);
+    emitSerial(pi.events, "scope-1", 1, false);
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, ctx);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+  });
+
+  it("does not enable from user config without a host", async () => {
+    const { pi, tool, root } = await harness({ enabled: true }, false);
+    const ctx = context(root);
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, ctx);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+    const result = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
+    expect(result.isError).toBe(true);
+  });
+
+  it("rejects a stale serial after a new session starts", async () => {
+    const { pi, tool, root } = await harness({ enabled: true }, false);
+    const ctx = context(root);
+    serialHost(pi.events, "scope-1", 1);
+    emitSerial(pi.events, "scope-1", 1);
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, ctx);
+    expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, ctx);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+    expect(emitSerial(pi.events, "scope-1", 1)).toEqual([false]);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+  });
+
+  it("does not construct a service during automatic activation", async () => {
+    const created: unknown[] = [];
+    const { pi, tool, root } = await harness(
+      { enabled: true, adapters: { python: { command: [process.execPath, fixturePath] } } },
+      false,
+      (options) => {
+        created.push(options);
+        return undefined as never;
+      },
+    );
+    const ctx = context(root);
+    serialHost(pi.events, "scope-1", 1);
+    emitSerial(pi.events, "scope-1", 1);
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, ctx);
+    expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+    expect(created).toEqual([]);
+    const status = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
+    expect(status.isError).toBeUndefined();
+    expect(created).toHaveLength(1);
   });
 });

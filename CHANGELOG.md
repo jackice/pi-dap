@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Add user-level `enabled` boolean to `dap.json`. When `true`, each real session start requests the
+  `debug` tool from the host policy bridge without `/dap on`; host eligibility, scope, trust and
+  attach/evaluate authorization are unchanged, and no adapter starts during activation.
+- Reconcile v1 messages carry an optional monotonic `sessionSerial`; the bridge rejects stale or
+  future serials and binds a host-first message on the matching session start. Legacy hosts without
+  the field keep the old handshake.
+- Defer `DebugService` creation to the first real tool call; automatic activation no longer creates a
+  service without a live extension context.
+
 ## 0.4.2
 
 - Linux x64 verified on a native Ubuntu 24.04 host: full suite 88 passed + 2 skipped.

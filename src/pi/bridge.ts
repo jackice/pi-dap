@@ -78,7 +78,8 @@ export interface DapExtensionOptions {
 interface ReconcilePayload {
   scopeId: string;
   eligible: boolean;
-  reply: (value: { scopeId: string; enabled: boolean; cleanup?: Promise<unknown> }) => void;
+  sessionSerial?: number;
+  reply: (value: { scopeId: string; enabled: boolean; sessionSerial?: number }) => void;
 }
 
 export function createDapExtension(options: DapExtensionOptions = {}): (pi: ExtensionAPI) => void {
@@ -97,8 +98,14 @@ class Bridge {
   private config: DapConfig = {};
   private root: string | undefined;
   private pendingIntent = false;
+  private pendingIntentExplicit = false;
   private configDiagnostics = 0;
   private unsubscribers: Array<() => void> = [];
+  private sessionSerial = 0;
+  private serialStrict = false;
+  private candidate: { serial: number; scopeId: string; eligible: boolean } | undefined;
+  private readonly suppressedSerials = new Set<number>();
+  private ensureTask: Promise<void> | undefined;
 
   constructor(pi: ExtensionAPI, options: DapExtensionOptions) {
     this.pi = pi;
@@ -110,7 +117,7 @@ class Bridge {
       name: DEBUG_TOOL,
       label: "Debug",
       description:
-        "Runtime debugging via DAP: launch/attach, breakpoints, stepping, threads, stack, scopes, variables, bounded evaluate, output, status, terminate. Requires a host policy bridge and /dap on.",
+        "Runtime debugging via DAP: launch/attach, breakpoints, stepping, threads, stack, scopes, variables, bounded evaluate, output, status, terminate. Requires an enabled host policy bridge.",
       parameters: DEBUG_PARAMETERS,
       exposure: "direct",
       defaultActive: false,
@@ -133,11 +140,22 @@ class Bridge {
       handler: async (args, ctx) => this.command(args, ctx),
     });
     this.pi.registerFlag("dap", { description: "Request the debug tool for this run", type: "boolean", default: false });
-    this.pi.on("session_start", async (event, ctx) => {
-      this.pendingIntent =
+    this.pi.on("session_start", async (event) => {
+      const serial = (this.sessionSerial += 1);
+      this.policy.setIntent(false);
+      await this.teardown("session_start");
+      const loaded = await loadUserConfig(this.options.agentDir ?? getAgentDir());
+      if (serial !== this.sessionSerial) return;
+      this.config = loaded.config;
+      this.configDiagnostics = loaded.diagnostics.length;
+      const explicit =
         this.options.enabled === true ||
         (event.reason === "startup" && (this.pi.getFlag("dap") === true || process.argv.includes("--dap")));
-      await this.syncWithHost(ctx);
+      this.pendingIntent = explicit || loaded.config.enabled === true;
+      this.pendingIntentExplicit = explicit;
+      if (this.suppressedSerials.has(serial)) this.pendingIntent = false;
+      const candidate = this.candidate;
+      if (candidate !== undefined && candidate.serial === serial) this.bindCandidate(candidate);
     });
     this.pi.on("session_shutdown", async () => {
       await this.teardown("session_shutdown");
@@ -164,35 +182,90 @@ class Bridge {
   private onReconcile(data: unknown): void {
     if (!isRecord(data) || typeof data.scopeId !== "string" || typeof data.eligible !== "boolean") return;
     if (typeof data.reply !== "function") return;
+    const scopeId = data.scopeId;
+    const eligible = data.eligible;
     const reply = data.reply as ReconcilePayload["reply"];
-    const previousScope = this.policy.currentScope;
-    const outcome = this.policy.reconcile(data.scopeId, data.eligible);
-    if (previousScope !== undefined && previousScope !== data.scopeId) {
-      void this.teardown("scope changed");
+    const rawSerial = data.sessionSerial;
+    if (rawSerial === undefined) {
+      if (this.serialStrict) {
+        reply({ scopeId, enabled: false });
+        return;
+      }
+      this.legacyReconcile(scopeId, eligible, reply);
+      return;
     }
-    if (outcome.revoked) {
+    if (typeof rawSerial !== "number" || !Number.isSafeInteger(rawSerial) || rawSerial <= 0) {
+      reply({ scopeId, enabled: false });
+      return;
+    }
+    const serial = rawSerial;
+    this.serialStrict = true;
+    if (serial !== this.sessionSerial) {
+      if (serial === this.sessionSerial + 1) this.candidate = { serial, scopeId, eligible };
+      reply({ scopeId, enabled: false, sessionSerial: serial });
+      return;
+    }
+    this.candidate = undefined;
+    if (this.suppressedSerials.has(serial)) {
+      reply({ scopeId, enabled: false, sessionSerial: serial });
+      return;
+    }
+    if (!eligible || !this.checkWithHost(scopeId)) {
+      const previousScope = this.policy.currentScope;
+      this.policy.reconcile(scopeId, false);
+      if (previousScope !== undefined && previousScope !== scopeId) void this.teardown("scope changed");
+      this.pendingIntent = false;
+      this.suppressedSerials.add(serial);
       void this.cleanupIfActive();
+      reply({ scopeId, enabled: false, sessionSerial: serial });
+      return;
     }
-    if (this.pendingIntent && data.eligible) {
-      this.pendingIntent = false;
-      this.policy.setIntent(true);
-      void this.ensureService();
-    }
-    reply({ scopeId: data.scopeId, enabled: this.policy.canDeclare() });
+    const previousScope = this.policy.currentScope;
+    this.policy.reconcile(scopeId, true);
+    if (previousScope !== undefined && previousScope !== scopeId) void this.teardown("scope changed");
+    this.consumePendingIntent(true);
+    reply({ scopeId, enabled: this.policy.canDeclare(), sessionSerial: serial });
   }
 
-  private async syncWithHost(ctx: ExtensionContext): Promise<void> {
-    if (this.policy.currentScope === undefined) return;
-    const eligible = this.checkWithHost();
-    if (eligible && this.pendingIntent) {
+  private legacyReconcile(scopeId: string, eligible: boolean, reply: ReconcilePayload["reply"]): void {
+    const previousScope = this.policy.currentScope;
+    const outcome = this.policy.reconcile(scopeId, eligible);
+    if (previousScope !== undefined && previousScope !== scopeId) void this.teardown("scope changed");
+    if (outcome.revoked) void this.cleanupIfActive();
+    if (this.pendingIntent && eligible) this.consumePendingIntent(false);
+    reply({ scopeId, enabled: this.policy.canDeclare() });
+  }
+
+  private bindCandidate(candidate: { serial: number; scopeId: string; eligible: boolean }): void {
+    if (candidate.serial !== this.sessionSerial) return;
+    const serial = candidate.serial;
+    const eligible = candidate.eligible && this.checkWithHost(candidate.scopeId);
+    const previousScope = this.policy.currentScope;
+    this.policy.reconcile(candidate.scopeId, eligible);
+    if (previousScope !== undefined && previousScope !== candidate.scopeId) void this.teardown("scope changed");
+    if (!eligible) {
       this.pendingIntent = false;
-      this.policy.setIntent(true);
-      await this.ensureService(ctx);
+      this.suppressedSerials.add(serial);
+      return;
+    }
+    this.consumePendingIntent(true);
+    if (this.policy.canDeclare()) {
+      this.pi.events.emit(CHANNEL_CHANGED, { scopeId: candidate.scopeId, sessionSerial: serial });
     }
   }
 
-  private checkWithHost(): boolean {
-    const scopeId = this.policy.currentScope;
+  private consumePendingIntent(allowConfig: boolean): void {
+    if (!this.pendingIntent) return;
+    if (!allowConfig && !this.pendingIntentExplicit) {
+      this.pendingIntent = false;
+      return;
+    }
+    this.pendingIntent = false;
+    this.pendingIntentExplicit = false;
+    if (!this.policy.enabledIntent) this.policy.setIntent(true);
+  }
+
+  private checkWithHost(scopeId: string | undefined = this.policy.currentScope): boolean {
     if (scopeId === undefined) return false;
     let answer: { scopeId: string; eligible: boolean } | undefined;
     this.pi.events.emit(CHANNEL_CHECK, {
@@ -222,16 +295,23 @@ class Bridge {
         }
       }
       this.policy.setIntent(true);
-      await this.ensureService(ctx);
-      this.pi.events.emit(CHANNEL_CHANGED, { scopeId: this.policy.currentScope });
+      this.suppressedSerials.delete(this.sessionSerial);
+      this.pi.events.emit(CHANNEL_CHANGED, {
+        scopeId: this.policy.currentScope,
+        sessionSerial: this.sessionSerial,
+      });
       const warnings = this.configWarnings();
       ctx.ui.notify(`dap enabled${warnings === 0 ? "" : ` (${warnings} config warning(s))`}`, "info");
       return;
     }
     if (command === "off") {
       this.policy.setIntent(false);
+      this.suppressedSerials.add(this.sessionSerial);
       await this.cleanupIfActive();
-      this.pi.events.emit(CHANNEL_CHANGED, { scopeId: this.policy.currentScope });
+      this.pi.events.emit(CHANNEL_CHANGED, {
+        scopeId: this.policy.currentScope,
+        sessionSerial: this.sessionSerial,
+      });
       ctx.ui.notify("dap disabled", "info");
       return;
     }
@@ -247,12 +327,27 @@ class Bridge {
     ctx.ui.notify("usage: /dap on|off|status", "warning");
   }
 
-  private async ensureService(ctx?: ExtensionContext): Promise<void> {
+  private async ensureService(ctx: ExtensionContext): Promise<void> {
+    if (this.ensureTask !== undefined) return this.ensureTask;
+    const task = this.createServiceFor(ctx);
+    this.ensureTask = task;
+    try {
+      await task;
+    } finally {
+      if (this.ensureTask === task) this.ensureTask = undefined;
+    }
+  }
+
+  private async createServiceFor(ctx: ExtensionContext): Promise<void> {
     if (!this.policy.canDeclare()) return;
-    const root = await canonicalize(ctx?.cwd ?? process.cwd());
+    const scopeId = this.policy.currentScope;
+    const root = await canonicalize(ctx.cwd);
     if (root === undefined) return;
+    if (!this.policy.canDeclare() || this.policy.currentScope !== scopeId) return;
     if (this.service !== undefined && this.root === root) return;
+    if (this.service !== undefined) await this.teardown("workspace changed");
     const loaded = await loadUserConfig(this.options.agentDir ?? getAgentDir());
+    if (!this.policy.canDeclare() || this.policy.currentScope !== scopeId) return;
     this.config = loaded.config;
     this.configDiagnostics = loaded.diagnostics.length;
     this.root = root;
@@ -260,7 +355,7 @@ class Bridge {
       owner: this.owner,
       root,
       agentDir: this.options.agentDir ?? getAgentDir(),
-      trusted: ctx?.isProjectTrusted() ?? true,
+      trusted: ctx.isProjectTrusted(),
       config: loaded.config,
       resolver: new AdapterResolver({
         env: process.env,
@@ -374,7 +469,10 @@ class Bridge {
     this.policy.setIntent(false);
     await this.cleanupIfActive();
     await this.teardown(reason);
-    this.pi.events.emit(CHANNEL_CHANGED, { scopeId: this.policy.currentScope });
+    this.pi.events.emit(CHANNEL_CHANGED, {
+      scopeId: this.policy.currentScope,
+      sessionSerial: this.sessionSerial,
+    });
   }
 
   private async cleanupIfActive(): Promise<void> {

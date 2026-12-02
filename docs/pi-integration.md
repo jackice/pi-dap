@@ -37,6 +37,15 @@ Reverse load order: put `-e dist/index.js` before the host policy.
 
 The captured tool result message contains `content` with the model text plus a `details` object. Providers that serialize the whole message would see it; Pi's built-in serializers are expected to project `content` only (static evidence in `pi-ai`). A real provider request probe (local HTTP OpenAI/Anthropic endpoint) remains NOT_RUN; this probe uses a faux provider and therefore does not prove provider-specific serialization.
 
+## Session serial handshake (v1 compatible)
+
+The host adds a monotonic `sessionSerial` to each `pi-dap:policy:v1:reconcile` message: it starts at 0, increments once at each host `session_start` entry, and stays constant across `session_tree`/`session_before_compact` scope rotation. Before the first `session_start` the field is omitted.
+
+- `pi-dap` increments its own serial at `session_start` and accepts only a message with the matching serial; a strictly future serial (host-first) is held as a candidate until that session start, older serials are rejected, and a supplied reply must echo `sessionSerial`.
+- A host-first reconcile is answered with `enabled: false` until the extension enters the session, then the extension verifies the candidate scope with a synchronous `check` and emits `changed` so the host recomputes active tools before the first provider request.
+- `tree`/`compact` keep the serial but rotate the scope; the new scope is verified with `check` and does not revive a discarded automatic request.
+- Once a serial field is observed, a field-less reconcile is rejected. A legacy host that never sends the field keeps the original handshake.
+
 ## Real OpenAI-compatible provider payload
 
 `test/pi/fake-openai-server.mjs` is a local `POST /v1/chat/completions` SSE server. `test/pi/fake-http-provider.mjs` registers it as `openai-completions`. This exercises Pi's real provider serializer instead of the faux in-process provider.
