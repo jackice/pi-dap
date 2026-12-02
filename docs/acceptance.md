@@ -130,7 +130,7 @@ Total: 91 tests; macOS 89 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 | U01–U08 | PARTIAL | DebugView suite/fallback/rich PASS; real faux + OpenAI/Anthropic/Responses payloads hide `details`; U06 1000 render/discard retained spread 0 MiB; U07 warm p95 0.000 ms; real tmux stopped launch/attach and compaction probes PASS; transcript/export and A/B NOT_RUN |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
 | DU01b | PASS | real tmux PTY: launch/status/threads/stack/scopes/variables/set_breakpoint/continue/output/terminate cards via real debugpy; stopped launch (`stop entry`) and stopped attach (`stop breakpoint`) cards PASS; non-empty output PASS |
-| DU02/DU03 | PARTIAL | 1000 stored details snapshots immutable and bounded; 1000-card DebugView heap retention 0 MiB; real Pi 1000 `debug status` calls in one turn: 2 provider calls total, 236 MB max RSS, no per-tool model request; real tmux 1000-call turn completes with bounded viewport and no residual process |
+| DU02/DU03 | PASS | 1000 stored details snapshots immutable and bounded; 1000-card DebugView heap retention 0 MiB; real Pi 1000 `debug status` calls in one turn: 2 provider calls total, 236 MB max RSS, no per-tool model request; real tmux 1000-call turn completes with bounded viewport and no residual process; real debugpy 3.6 MB stdout flood: 4 provider calls total (no event-driven requests), 204 MB RSS |
 
 ## G4 — packaging
 
@@ -152,4 +152,4 @@ Total: 91 tests; macOS 89 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 
 ## Release status
 
-P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b now PASS including stopped launch/attach cards. A cross-platform release still requires the remaining partial gates: DT21 CLI/SDK/RPC, DT26 worker allowlist, DT29 tree branch summary/overflow replay, DT32 old-scope/duplicate-reply, U01–U08 transcript/export and A/B, and DU03 live flood/1000-history. G4 is otherwise clean.
+P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b now PASS including stopped launch/attach cards. A cross-platform release still requires the remaining partial gates: DT21 CLI/SDK/RPC, DT26 worker allowlist, DT29 tree branch summary/overflow replay, DT32 old-scope/duplicate-reply, U01–U08 transcript/export and A/B. G4 is otherwise clean.
