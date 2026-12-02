@@ -115,7 +115,7 @@ Total: 92 tests; macOS 90 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 | DT16 output flood / handles | PASS | flood test (128 KiB ring, lost + truncated), telemetry excluded from model text, 2048 handle cap unit test |
 | DT19 missing adapter / untrusted | PASS | unit tests |
 | DT20 lifecycle pressure (100x) | PASS | 100 start/cleanup cycles, zero residual adapter processes |
-| DT21 CLI/SDK/RPC/session switch/unload | PARTIAL | real tmux `/new` and ctrl+d exit clean the active debugpy adapter/target; extension reload keeps declaration; CLI/SDK/RPC paths NOT_RUN |
+| DT21 CLI/SDK/RPC/session switch/unload | PARTIAL | real tmux `/new`, ctrl+d exit and `/reload` clean the active debugpy adapter/target; real RPC `new_session` makes the next provider request `[]`; SDK path NOT_RUN |
 | DT01 main-session declaration | PASS | real Pi 1.7.0 + faux provider: enabled declares `debug`, disabled and no-bridge declare `[]` |
 | DT23 PID reuse / endpoint rebind | PASS | approved target identity is rejected when start identity or uid changes |
 | DT24 cleanup_failed + shared cleanup | PASS | cleanup failure, residual evidence, shared cleanup promise, cleanup gate, bounded retry and service-level next-launch-after-retry |
@@ -152,4 +152,4 @@ Total: 92 tests; macOS 90 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 
 ## Release status
 
-P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b now PASS including stopped launch/attach cards. A cross-platform release still requires the remaining partial gates: DT21 CLI/SDK/RPC, DT29 tree branch summary/overflow replay, DT32 old-scope/duplicate-reply, U01–U08 transcript/export and A/B. G4 is otherwise clean.
+P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b now PASS including stopped launch/attach cards. A cross-platform release still requires the remaining partial gates: DT21 SDK path, DT29 tree branch summary/overflow replay, DT32 duplicate-reply, U01–U08 transcript/export and A/B. G4 is otherwise clean.
