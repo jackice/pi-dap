@@ -53,6 +53,7 @@
 
 - SpecRecheck：第一轮 7 条全部 FIXED；发现 starting 窗口孤儿回归，已用 `whenIdle()` 修复。
 - QualityRecheck：无 Blocker/High；B1、H1–H3、M1/M2/M3/M5/L1 FIXED；并发 cleanup 与 idle timer 已补。
+- FinalRecheck（HEAD `c3e5a90`）：**PASS**，无 Blocker/High/Medium。
 - 最终状态：无已知 Blocker/High；L2 专项竞态测试与 D24 仍为 PARTIAL/NOT_RUN。
 
 ## 结论

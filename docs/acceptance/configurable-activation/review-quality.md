@@ -26,5 +26,16 @@
 - `dispose()` 在 `whenIdle()` 后再次 `stopIdleTimer()`。
 - dispose 抛错时记录 residue，阻止不安全重启。
 
-剩余：L2 的 off-during-start/并发 dispose 专项测试未单列；D24、跨 runner 清理登记、1 MiB 硬化仍为已知遗留。
+## 最终复核（FinalRecheck）
+
+结论：**PASS**，无 Blocker/High/Medium。
+
+- 并发 dispose 去重：同一 service 只执行一次清理。
+- service/root 仅在 `dispose` 成功且无 residue 后清空。
+- `whenIdle()` 保证启动窗口内迟到的 install 被同一 dispose 回收。
+- `stopIdleTimer()` 在等待启动后再次调用，无 interval 泄漏。
+- dispose 抛错登记 residue，`startBlocked` 阻止不安全重启。
+
+非阻塞观察：`recordCleanupFailure` 发生在 `active` 清空后，residue 的 session/adapter 为 `unknown`，不可通过 terminate 重试；与既有不可重试 residue 语义一致。专项单测缺口登记在 L2。
+
 
