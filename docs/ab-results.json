@@ -1,0 +1,902 @@
+[
+  {
+    "task": "read",
+    "mode": "A",
+    "ms": 7380,
+    "rssKB": 242784,
+    "settled": true,
+    "pass": true,
+    "text": "42",
+    "stats": {
+      "sessionId": "01a23570-76d0-72db-a35b-5f29f72b8538",
+      "userMessages": 1,
+      "assistantMessages": 2,
+      "toolCalls": 1,
+      "toolResults": 1,
+      "totalMessages": 5,
+      "tokens": {
+        "input": 10768,
+        "output": 31,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 10799
+      },
+      "cost": 0.0010923,
+      "contextUsage": {
+        "tokens": 5408,
+        "contextWindow": 272000,
+        "percent": 1.9882352941176469
+      }
+    }
+  },
+  {
+    "task": "read",
+    "mode": "B",
+    "ms": 7328,
+    "rssKB": 246480,
+    "settled": true,
+    "pass": true,
+    "text": "42",
+    "stats": {
+      "sessionId": "01a23570-93b7-77f6-9e71-22c4be3a5f59",
+      "userMessages": 1,
+      "assistantMessages": 2,
+      "toolCalls": 1,
+      "toolResults": 1,
+      "totalMessages": 5,
+      "tokens": {
+        "input": 5920,
+        "output": 31,
+        "cacheRead": 5632,
+        "cacheWrite": 0,
+        "total": 11583
+      },
+      "cost": 0.0006638200000000001,
+      "contextUsage": {
+        "tokens": 5800,
+        "contextWindow": 272000,
+        "percent": 2.1323529411764706
+      }
+    }
+  },
+  {
+    "task": "read",
+    "mode": "B",
+    "ms": 10623,
+    "rssKB": 243840,
+    "settled": true,
+    "pass": true,
+    "text": "42",
+    "stats": {
+      "sessionId": "01a23570-b049-7734-bd4f-e06bc60d806c",
+      "userMessages": 1,
+      "assistantMessages": 2,
+      "toolCalls": 1,
+      "toolResults": 1,
+      "totalMessages": 5,
+      "tokens": {
+        "input": 11550,
+        "output": 31,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 11581
+      },
+      "cost": 0.0011705,
+      "contextUsage": {
+        "tokens": 5799,
+        "contextWindow": 272000,
+        "percent": 2.131985294117647
+      }
+    }
+  },
+  {
+    "task": "read",
+    "mode": "A",
+    "ms": 11481,
+    "rssKB": 235776,
+    "settled": true,
+    "pass": true,
+    "text": "42",
+    "stats": {
+      "sessionId": "01a23570-d9e5-7475-8712-7c45989b0d59",
+      "userMessages": 1,
+      "assistantMessages": 2,
+      "toolCalls": 1,
+      "toolResults": 1,
+      "totalMessages": 5,
+      "tokens": {
+        "input": 5516,
+        "output": 31,
+        "cacheRead": 5248,
+        "cacheWrite": 0,
+        "total": 10795
+      },
+      "cost": 0.0006195800000000001,
+      "contextUsage": {
+        "tokens": 5406,
+        "contextWindow": 272000,
+        "percent": 1.9875
+      }
+    }
+  },
+  {
+    "task": "read",
+    "mode": "A",
+    "ms": 9839,
+    "rssKB": 243776,
+    "settled": true,
+    "pass": true,
+    "text": "42",
+    "stats": {
+      "sessionId": "01a23571-06ae-709a-a527-5a0712dfdfca",
+      "userMessages": 1,
+      "assistantMessages": 2,
+      "toolCalls": 1,
+      "toolResults": 1,
+      "totalMessages": 5,
+      "tokens": {
+        "input": 5516,
+        "output": 31,
+        "cacheRead": 5248,
+        "cacheWrite": 0,
+        "total": 10795
+      },
+      "cost": 0.0006195800000000001,
+      "contextUsage": {
+        "tokens": 5406,
+        "contextWindow": 272000,
+        "percent": 1.9875
+      }
+    }
+  },
+  {
+    "task": "read",
+    "mode": "B",
+    "ms": 7871,
+    "rssKB": 247008,
+    "settled": true,
+    "pass": true,
+    "text": "42",
+    "stats": {
+      "sessionId": "01a23571-2d21-7425-82be-43981b7665d5",
+      "userMessages": 1,
+      "assistantMessages": 2,
+      "toolCalls": 1,
+      "toolResults": 1,
+      "totalMessages": 5,
+      "tokens": {
+        "input": 11552,
+        "output": 31,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 11583
+      },
+      "cost": 0.0011707000000000002,
+      "contextUsage": {
+        "tokens": 5800,
+        "contextWindow": 272000,
+        "percent": 2.1323529411764706
+      }
+    }
+  },
+  {
+    "task": "py",
+    "mode": "A",
+    "ms": 18951,
+    "rssKB": 247136,
+    "settled": true,
+    "pass": true,
+    "text": "`bug.py` 已修改；运行 `uv run bug.py` 输出 `5`。",
+    "stats": {
+      "sessionId": "01a23571-4be1-771c-bb0c-b7472f565afb",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 3,
+      "toolResults": 3,
+      "totalMessages": 10,
+      "tokens": {
+        "input": 11356,
+        "output": 121,
+        "cacheRead": 10496,
+        "cacheWrite": 0,
+        "total": 21973
+      },
+      "cost": 0.00130106,
+      "contextUsage": {
+        "tokens": 5563,
+        "contextWindow": 272000,
+        "percent": 2.0452205882352943
+      }
+    }
+  },
+  {
+    "task": "py",
+    "mode": "B",
+    "ms": 15031,
+    "rssKB": 249856,
+    "settled": true,
+    "pass": true,
+    "text": "已修复 `bug.py`。运行 `uv run bug.py` 输出 `5`。",
+    "stats": {
+      "sessionId": "01a23571-95e1-751e-97ca-1358ea914eac",
+      "userMessages": 1,
+      "assistantMessages": 4,
+      "toolCalls": 3,
+      "toolResults": 3,
+      "totalMessages": 9,
+      "tokens": {
+        "input": 772,
+        "output": 122,
+        "cacheRead": 22656,
+        "cacheWrite": 0,
+        "total": 23550
+      },
+      "cost": 0.00036476000000000005,
+      "contextUsage": {
+        "tokens": 5958,
+        "contextWindow": 272000,
+        "percent": 2.1904411764705882
+      }
+    }
+  },
+  {
+    "task": "py",
+    "mode": "B",
+    "ms": 11880,
+    "rssKB": 259824,
+    "settled": true,
+    "pass": true,
+    "text": "已仅修改 `bug.py`，`uv run bug.py` 输出 `5`。",
+    "stats": {
+      "sessionId": "01a23571-d0a0-7512-8e02-f5551c3d0d68",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 11,
+      "tokens": {
+        "input": 6572,
+        "output": 144,
+        "cacheRead": 22784,
+        "cacheWrite": 0,
+        "total": 29500
+      },
+      "cost": 0.0009570399999999999,
+      "contextUsage": {
+        "tokens": 5991,
+        "contextWindow": 272000,
+        "percent": 2.2025735294117648
+      }
+    }
+  },
+  {
+    "task": "py",
+    "mode": "A",
+    "ms": 8520,
+    "rssKB": 252448,
+    "settled": true,
+    "pass": true,
+    "text": "已修改 `bug.py`，`uv run bug.py` 输出 `5`。",
+    "stats": {
+      "sessionId": "01a23571-ff0a-73f4-8da8-cfffa164750c",
+      "userMessages": 1,
+      "assistantMessages": 4,
+      "toolCalls": 3,
+      "toolResults": 3,
+      "totalMessages": 9,
+      "tokens": {
+        "input": 5976,
+        "output": 120,
+        "cacheRead": 15872,
+        "cacheWrite": 0,
+        "total": 21968
+      },
+      "cost": 0.0008163199999999999,
+      "contextUsage": {
+        "tokens": 5561,
+        "contextWindow": 272000,
+        "percent": 2.044485294117647
+      }
+    }
+  },
+  {
+    "task": "py",
+    "mode": "A",
+    "ms": 21442,
+    "rssKB": 246528,
+    "settled": true,
+    "pass": true,
+    "text": "已修改 `bug.py`，`uv run bug.py` 输出 `5`。",
+    "stats": {
+      "sessionId": "01a23572-2055-752d-b439-331f900a0d23",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 11,
+      "tokens": {
+        "input": 11363,
+        "output": 167,
+        "cacheRead": 16256,
+        "cacheWrite": 0,
+        "total": 27786
+      },
+      "cost": 0.00138236,
+      "contextUsage": {
+        "tokens": 5660,
+        "contextWindow": 272000,
+        "percent": 2.0808823529411766
+      }
+    }
+  },
+  {
+    "task": "py",
+    "mode": "B",
+    "ms": 61565,
+    "rssKB": 225984,
+    "settled": true,
+    "pass": true,
+    "text": "已仅修改 `bug.py`：`uv run bug.py` 现在输出 `5`。",
+    "stats": {
+      "sessionId": "01a23572-7425-73f1-a9a6-949ea008b9e2",
+      "userMessages": 1,
+      "assistantMessages": 6,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 12,
+      "tokens": {
+        "input": 17969,
+        "output": 146,
+        "cacheRead": 11392,
+        "cacheWrite": 0,
+        "total": 29507
+      },
+      "cost": 0.00198382,
+      "contextUsage": {
+        "tokens": 5994,
+        "contextWindow": 272000,
+        "percent": 2.2036764705882352
+      }
+    }
+  },
+  {
+    "task": "js",
+    "mode": "A",
+    "ms": 12786,
+    "rssKB": 245728,
+    "settled": true,
+    "pass": true,
+    "text": "已修改 `calc.js`，现在运行 `node calc.js` 会打印 `7`。已验证。",
+    "stats": {
+      "sessionId": "01a23573-6498-73ad-ac6b-cdee8ba4537c",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 11,
+      "tokens": {
+        "input": 12018,
+        "output": 208,
+        "cacheRead": 16512,
+        "cacheWrite": 0,
+        "total": 28738
+      },
+      "cost": 0.00147092,
+      "contextUsage": {
+        "tokens": 5891,
+        "contextWindow": 272000,
+        "percent": 2.1658088235294115
+      }
+    }
+  },
+  {
+    "task": "js",
+    "mode": "B",
+    "ms": 12247,
+    "rssKB": 249968,
+    "settled": true,
+    "pass": true,
+    "text": "`calc.js` 已修改，运行 `node calc.js` 输出 `7`。",
+    "stats": {
+      "sessionId": "01a23573-96ae-7132-8e1e-f15fb41e3f55",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 6,
+      "toolResults": 6,
+      "totalMessages": 13,
+      "tokens": {
+        "input": 18948,
+        "output": 265,
+        "cacheRead": 11648,
+        "cacheWrite": 0,
+        "total": 30861
+      },
+      "cost": 0.00214378,
+      "contextUsage": {
+        "tokens": 6303,
+        "contextWindow": 272000,
+        "percent": 2.317279411764706
+      }
+    }
+  },
+  {
+    "task": "js",
+    "mode": "B",
+    "ms": 7817,
+    "rssKB": 250128,
+    "settled": true,
+    "pass": true,
+    "text": "已修改 `calc.js`，运行 `node calc.js` 会输出 `7`。",
+    "stats": {
+      "sessionId": "01a23573-c669-7245-abfd-043d7a6df999",
+      "userMessages": 1,
+      "assistantMessages": 4,
+      "toolCalls": 3,
+      "toolResults": 3,
+      "totalMessages": 9,
+      "tokens": {
+        "input": 825,
+        "output": 120,
+        "cacheRead": 22528,
+        "cacheWrite": 0,
+        "total": 23473
+      },
+      "cost": 0.00036778000000000006,
+      "contextUsage": {
+        "tokens": 5934,
+        "contextWindow": 272000,
+        "percent": 2.1816176470588236
+      }
+    }
+  },
+  {
+    "task": "js",
+    "mode": "A",
+    "ms": 13510,
+    "rssKB": 257264,
+    "settled": true,
+    "pass": true,
+    "text": "已修改 `calc.js`，运行 `node calc.js` 输出 `7`。",
+    "stats": {
+      "sessionId": "01a23573-e4f7-758e-9686-18a2927186cc",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 11,
+      "tokens": {
+        "input": 11788,
+        "output": 172,
+        "cacheRead": 16384,
+        "cacheWrite": 0,
+        "total": 28344
+      },
+      "cost": 0.0014286400000000003,
+      "contextUsage": {
+        "tokens": 5796,
+        "contextWindow": 272000,
+        "percent": 2.1308823529411764
+      }
+    }
+  },
+  {
+    "task": "js",
+    "mode": "A",
+    "ms": 9362,
+    "rssKB": 252240,
+    "settled": true,
+    "pass": true,
+    "text": "已修改 `calc.js`，运行 `node calc.js` 输出 `7`。",
+    "stats": {
+      "sessionId": "01a23574-19c0-73fd-b168-ba837a58f6b7",
+      "userMessages": 1,
+      "assistantMessages": 4,
+      "toolCalls": 3,
+      "toolResults": 3,
+      "totalMessages": 9,
+      "tokens": {
+        "input": 11277,
+        "output": 119,
+        "cacheRead": 10496,
+        "cacheWrite": 0,
+        "total": 21892
+      },
+      "cost": 0.00129216,
+      "contextUsage": {
+        "tokens": 5538,
+        "contextWindow": 272000,
+        "percent": 2.036029411764706
+      }
+    }
+  },
+  {
+    "task": "js",
+    "mode": "B",
+    "ms": 14731,
+    "rssKB": 249008,
+    "settled": true,
+    "pass": true,
+    "text": "已修改 `calc.js`，`node calc.js` 输出 `7`。",
+    "stats": {
+      "sessionId": "01a23574-3e4c-73fa-be13-57c82307a513",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 11,
+      "tokens": {
+        "input": 12763,
+        "output": 179,
+        "cacheRead": 17408,
+        "cacheWrite": 0,
+        "total": 30350
+      },
+      "cost": 0.0015398800000000002,
+      "contextUsage": {
+        "tokens": 6197,
+        "contextWindow": 272000,
+        "percent": 2.2783088235294118
+      }
+    }
+  },
+  {
+    "task": "json",
+    "mode": "A",
+    "ms": 20556,
+    "rssKB": 239536,
+    "settled": true,
+    "pass": true,
+    "text": "`config.json` 已更新：保留 `\"name\": \"demo\"`，并添加 `\"mode\": \"safe\"`。",
+    "stats": {
+      "sessionId": "01a23574-77e6-72ed-9a3e-236a4651205e",
+      "userMessages": 1,
+      "assistantMessages": 8,
+      "toolCalls": 7,
+      "toolResults": 7,
+      "totalMessages": 17,
+      "tokens": {
+        "input": 18090,
+        "output": 322,
+        "cacheRead": 26624,
+        "cacheWrite": 0,
+        "total": 45036
+      },
+      "cost": 0.00223624,
+      "contextUsage": {
+        "tokens": 5849,
+        "contextWindow": 272000,
+        "percent": 2.1503676470588236
+      }
+    }
+  },
+  {
+    "task": "json",
+    "mode": "B",
+    "ms": 14471,
+    "rssKB": 246288,
+    "settled": true,
+    "pass": true,
+    "text": "已在 `config.json` 中添加 `\"mode\": \"safe\"`，并保留 `\"name\": \"demo\"`。",
+    "stats": {
+      "sessionId": "01a23574-c83b-7741-9c30-d0ba62c5711c",
+      "userMessages": 1,
+      "assistantMessages": 3,
+      "toolCalls": 2,
+      "toolResults": 2,
+      "totalMessages": 7,
+      "tokens": {
+        "input": 17448,
+        "output": 106,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "total": 17554
+      },
+      "cost": 0.0017978,
+      "contextUsage": {
+        "tokens": 5907,
+        "contextWindow": 272000,
+        "percent": 2.1716911764705884
+      }
+    }
+  },
+  {
+    "task": "json",
+    "mode": "B",
+    "ms": 12086,
+    "rssKB": 261088,
+    "settled": true,
+    "pass": true,
+    "text": "已更新 `config.json`，保留了 `name`，并添加 `\"mode\": \"safe\"`。",
+    "stats": {
+      "sessionId": "01a23575-00dc-724b-802d-01874d6137d3",
+      "userMessages": 1,
+      "assistantMessages": 6,
+      "toolCalls": 5,
+      "toolResults": 5,
+      "totalMessages": 13,
+      "tokens": {
+        "input": 12542,
+        "output": 207,
+        "cacheRead": 22912,
+        "cacheWrite": 0,
+        "total": 35661
+      },
+      "cost": 0.00158682,
+      "contextUsage": {
+        "tokens": 6076,
+        "contextWindow": 272000,
+        "percent": 2.2338235294117648
+      }
+    }
+  },
+  {
+    "task": "json",
+    "mode": "A",
+    "ms": 6060,
+    "rssKB": 245888,
+    "settled": true,
+    "pass": true,
+    "text": "已修改 `config.json`，保留 `\"name\": \"demo\"` 并添加 `\"mode\": \"safe\"`。",
+    "stats": {
+      "sessionId": "01a23575-3005-77c2-aedd-32c03d1cfee9",
+      "userMessages": 1,
+      "assistantMessages": 3,
+      "toolCalls": 2,
+      "toolResults": 2,
+      "totalMessages": 7,
+      "tokens": {
+        "input": 5770,
+        "output": 106,
+        "cacheRead": 10496,
+        "cacheWrite": 0,
+        "total": 16372
+      },
+      "cost": 0.0007349600000000001,
+      "contextUsage": {
+        "tokens": 5513,
+        "contextWindow": 272000,
+        "percent": 2.0268382352941177
+      }
+    }
+  },
+  {
+    "task": "json",
+    "mode": "A",
+    "ms": 10913,
+    "rssKB": 249408,
+    "settled": true,
+    "pass": true,
+    "text": "已更新 `config.json`，保留 `\"name\": \"demo\"`，并添加 `\"mode\": \"safe\"`。",
+    "stats": {
+      "sessionId": "01a23575-47b3-72cc-b858-1a0d9343f6f1",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 11,
+      "tokens": {
+        "input": 11589,
+        "output": 193,
+        "cacheRead": 15872,
+        "cacheWrite": 0,
+        "total": 27654
+      },
+      "cost": 0.0014141200000000005,
+      "contextUsage": {
+        "tokens": 5650,
+        "contextWindow": 272000,
+        "percent": 2.077205882352941
+      }
+    }
+  },
+  {
+    "task": "json",
+    "mode": "B",
+    "ms": 11838,
+    "rssKB": 256784,
+    "settled": true,
+    "pass": true,
+    "text": "已更新 `config.json`，保留了 `name` 并新增 `\"mode\": \"safe\"`。",
+    "stats": {
+      "sessionId": "01a23575-7256-7068-b2b9-a34e0d7a53ca",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 11,
+      "tokens": {
+        "input": 6621,
+        "output": 181,
+        "cacheRead": 22784,
+        "cacheWrite": 0,
+        "total": 29586
+      },
+      "cost": 0.00098044,
+      "contextUsage": {
+        "tokens": 6024,
+        "contextWindow": 272000,
+        "percent": 2.2147058823529413
+      }
+    }
+  },
+  {
+    "task": "crash",
+    "mode": "A",
+    "ms": 20350,
+    "rssKB": 248720,
+    "settled": true,
+    "pass": true,
+    "text": "`crash.py` 已修改为打印 `ok`，并且 `uv run crash.py` 已验证成功退出。",
+    "stats": {
+      "sessionId": "01a23575-a0ac-7231-b79c-2b0dbb3571cf",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 11,
+      "tokens": {
+        "input": 11942,
+        "output": 194,
+        "cacheRead": 16128,
+        "cacheWrite": 0,
+        "total": 28264
+      },
+      "cost": 0.0014524800000000001,
+      "contextUsage": {
+        "tokens": 5837,
+        "contextWindow": 272000,
+        "percent": 2.145955882352941
+      }
+    }
+  },
+  {
+    "task": "crash",
+    "mode": "B",
+    "ms": 15238,
+    "rssKB": 259728,
+    "settled": true,
+    "pass": true,
+    "text": "已修复 `crash.py`：运行 `uv run crash.py` 现在会成功退出并打印 `ok`。已验证。",
+    "stats": {
+      "sessionId": "01a23575-f006-70da-8b11-b0d3a25189c8",
+      "userMessages": 1,
+      "assistantMessages": 6,
+      "toolCalls": 5,
+      "toolResults": 5,
+      "totalMessages": 13,
+      "tokens": {
+        "input": 13854,
+        "output": 210,
+        "cacheRead": 27264,
+        "cacheWrite": 0,
+        "total": 41328
+      },
+      "cost": 0.00176304,
+      "contextUsage": {
+        "tokens": 7526,
+        "contextWindow": 272000,
+        "percent": 2.7669117647058825
+      }
+    }
+  },
+  {
+    "task": "crash",
+    "mode": "B",
+    "ms": 10846,
+    "rssKB": 260560,
+    "settled": true,
+    "pass": true,
+    "text": "`crash.py` 现在会打印 `ok` 并成功退出。已验证：`uv run crash.py` 输出 `ok`，退出码为 0。",
+    "stats": {
+      "sessionId": "01a23576-2b96-70e5-a3a9-667ab14b3512",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 11,
+      "tokens": {
+        "input": 6697,
+        "output": 174,
+        "cacheRead": 23040,
+        "cacheWrite": 0,
+        "total": 29911
+      },
+      "cost": 0.0009871,
+      "contextUsage": {
+        "tokens": 6143,
+        "contextWindow": 272000,
+        "percent": 2.258455882352941
+      }
+    }
+  },
+  {
+    "task": "crash",
+    "mode": "A",
+    "ms": 31949,
+    "rssKB": 239792,
+    "settled": true,
+    "pass": true,
+    "text": "已修改 `crash.py`：运行 `main()` 现在会打印 `ok`。验证通过：`uv run crash.py` 正常退出并输出 `ok`。",
+    "stats": {
+      "sessionId": "01a23576-55ef-74e5-b81a-130669f37115",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 11,
+      "tokens": {
+        "input": 22790,
+        "output": 210,
+        "cacheRead": 5504,
+        "cacheWrite": 0,
+        "total": 28504
+      },
+      "cost": 0.0024390400000000004,
+      "contextUsage": {
+        "tokens": 5853,
+        "contextWindow": 272000,
+        "percent": 2.1518382352941177
+      }
+    }
+  },
+  {
+    "task": "crash",
+    "mode": "A",
+    "ms": 10126,
+    "rssKB": 261648,
+    "settled": true,
+    "pass": true,
+    "text": "已修复 `crash.py`：`uv run crash.py` 现在成功退出并打印 `ok`。",
+    "stats": {
+      "sessionId": "01a23576-d2bf-77c4-be32-2be2692dcc11",
+      "userMessages": 1,
+      "assistantMessages": 4,
+      "toolCalls": 4,
+      "toolResults": 4,
+      "totalMessages": 10,
+      "tokens": {
+        "input": 11382,
+        "output": 172,
+        "cacheRead": 11008,
+        "cacheWrite": 0,
+        "total": 22562
+      },
+      "cost": 0.0013342800000000002,
+      "contextUsage": {
+        "tokens": 5752,
+        "contextWindow": 272000,
+        "percent": 2.114705882352941
+      }
+    }
+  },
+  {
+    "task": "crash",
+    "mode": "B",
+    "ms": 15438,
+    "rssKB": 263776,
+    "settled": true,
+    "pass": true,
+    "text": "已修改 `crash.py`：移除触发崩溃的异常，改为打印 `ok`。验证 `uv run crash.py` 成功退出并输出 `ok`。",
+    "stats": {
+      "sessionId": "01a23576-fa4f-750c-81b3-0cf5261da37a",
+      "userMessages": 1,
+      "assistantMessages": 5,
+      "toolCalls": 8,
+      "toolResults": 8,
+      "totalMessages": 15,
+      "tokens": {
+        "input": 15139,
+        "output": 335,
+        "cacheRead": 25856,
+        "cacheWrite": 0,
+        "total": 41330
+      },
+      "cost": 0.0019399600000000001,
+      "contextUsage": {
+        "tokens": 8993,
+        "contextWindow": 272000,
+        "percent": 3.3062500000000004
+      }
+    }
+  }
+]
