@@ -120,7 +120,7 @@ Total: 92 tests; macOS 90 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 | DT23 PID reuse / endpoint rebind | PASS | approved target identity is rejected when start identity or uid changes |
 | DT24 cleanup_failed + shared cleanup | PASS | cleanup failure, residual evidence, shared cleanup promise, cleanup gate, bounded retry and service-level next-launch-after-retry |
 | DT25 stopped-before-response / no continued | PASS | deferred launch response and successful continue without a `continued` event |
-| DT26 role revocation | PARTIAL | real Pi restricted role declares `[]`; bridge revocation tested; real worker allowlist NOT_RUN |
+| DT26 role revocation | PASS | real Pi restricted role declares `[]`; host `--tools read` with bridge active yields only `read` (debug excluded); bridge revocation tested; no adapter starts when hidden |
 | DT27 breakpoint timeout / stale cursor | PASS | timed-out breakpoint marked unknown, sync resends full set, last removal sends `[]`, stale revisions and cross-action cursors rejected |
 | DT28 package manifest | PASS | clean tarball install (below) |
 | DT29 compaction/resume replay | PARTIAL | real tmux `/compact`: adapter/target cleaned, next provider request `debug-absent`; in-TUI `/resume` and `/fork` also yield `debug-absent` on the next request; `/tree` picker exercised, branch summary and overflow retry NOT_RUN |
@@ -152,4 +152,4 @@ Total: 92 tests; macOS 90 pass + 2 skipped. Linux x64 full run: 88 pass + 2 skip
 
 ## Release status
 
-P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b now PASS including stopped launch/attach cards. A cross-platform release still requires the remaining partial gates: DT21 CLI/SDK/RPC, DT26 worker allowlist, DT29 tree branch summary/overflow replay, DT32 old-scope/duplicate-reply, U01–U08 transcript/export and A/B. G4 is otherwise clean.
+P0 is acceptable for macOS arm64, Linux aarch64, and Linux x64; all three pass the full suite including P1 Go/Rust PID attach. DU01b now PASS including stopped launch/attach cards. A cross-platform release still requires the remaining partial gates: DT21 CLI/SDK/RPC, DT29 tree branch summary/overflow replay, DT32 old-scope/duplicate-reply, U01–U08 transcript/export and A/B. G4 is otherwise clean.
