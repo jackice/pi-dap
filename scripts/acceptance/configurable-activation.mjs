@@ -5,7 +5,7 @@
  * 证据目录：PI_ACTIVATION_EVIDENCE_DIR（缺省创建独立临时目录并打印）。
  */
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +13,8 @@ import { fileURLToPath } from "node:url";
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const provider = join(repo, "test/pi/fake-provider.mjs");
 const extension = join(repo, "dist/index.js");
-const oldHost = join(repo, "test/pi/old-host-policy.mjs");
+const oldHost = join(repo, "test/pi/legacy-host-policy.ts");
+const noProtocolHost = join(repo, "test/pi/old-host-policy.mjs");
 const host = process.env.HOST ?? process.env.PI_DAP_HOST;
 const evidence = process.env.PI_ACTIVATION_EVIDENCE_DIR ?? (await mkdtemp(join(tmpdir(), "pi-dap-activation-")));
 await mkdir(evidence, { recursive: true });
@@ -32,7 +33,14 @@ const cases = [
   { name: "restricted", config: true, order: "host-first", role: "restricted", expectTool: false },
   { name: "explicit-flag", config: false, order: "host-first", role: "main", flag: true, expectTool: true },
   { name: "old-host-config", config: true, order: "old-host", role: "main", expectTool: false },
-  { name: "old-host-flag", config: false, order: "old-host", role: "main", flag: true, expectTool: false },
+  { name: "old-host-flag", config: false, order: "old-host", role: "main", flag: true, expectTool: true },
+  { name: "no-protocol-host-flag", config: false, order: "no-protocol-host", role: "main", flag: true, expectTool: false },
+  ...(process.env.PI_DAP_BASELINE_DIST === undefined
+    ? []
+    : [
+        { name: "new-host-old-dap-flag", config: false, order: "host-first", role: "main", flag: true, expectTool: true, dist: process.env.PI_DAP_BASELINE_DIST },
+        { name: "new-host-old-dap-config", config: true, order: "host-first", role: "main", expectTool: false, dist: process.env.PI_DAP_BASELINE_DIST },
+      ]),
 ];
 
 function run(command, args, options) {
@@ -52,6 +60,7 @@ function extensionOrder(order) {
   if (order === "dap-first") return [provider, extension, host];
   if (order === "no-host") return [provider, extension];
   if (order === "old-host") return [provider, oldHost, extension];
+  if (order === "no-protocol-host") return [provider, noProtocolHost, extension];
   throw new Error(`unknown order ${order}`);
 }
 
@@ -71,7 +80,7 @@ for (const testCase of cases) {
   }
   const capture = join(evidence, `provider/${testCase.name}.jsonl`);
   await mkdir(dirname(capture), { recursive: true });
-  const exts = extensionOrder(testCase.order).flatMap((path) => ["-e", path]);
+  const exts = extensionOrder(testCase.order).flatMap((path) => ["-e", path === extension && testCase.dist !== undefined ? testCase.dist : path]);
   const args = [
     "--no-extensions",
     ...exts,
@@ -85,6 +94,7 @@ for (const testCase of cases) {
     "-p",
     "run debug status",
   ];
+  await rm(capture, { force: true });
   const result = await run(process.env.PI_CLI ?? "pi", args, {
     cwd: workspace,
     env: {
@@ -104,6 +114,7 @@ for (const testCase of cases) {
   const text = JSON.stringify(rows);
   const problems = [];
   if (result.code !== 0) problems.push(`pi exited ${result.code}`);
+  if (rows[0]?.call !== 0) problems.push("capture was not a fresh run");
   if ((toolNames[0] === "debug") !== testCase.expectTool) problems.push(`first tools ${JSON.stringify(toolNames)}`);
   if (testCase.expectTool && !text.includes("status: ok, state: terminated")) problems.push("missing debug status result");
   if (problems.length > 0) failed += 1;

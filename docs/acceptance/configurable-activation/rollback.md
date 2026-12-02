@@ -11,11 +11,12 @@
 
 - `enabled` 改为 `false`：首轮 `[]`（runner `disabled`）。
 - 删除字段：首轮 `[]`（runner `missing`）。
-- 旧宿主 + `enabled=true`：首轮 `[]`；旧宿主 + `--dap` 仍 fail closed（runner `old-host-config` / `old-host-flag`）。
+- 旧宿主 + `enabled=true`：首轮 `[]`；旧宿主（v1 无 serial）+ `--dap` 保留显式路径，首轮 `["debug"]`（runner `old-host-config` / `old-host-flag`）。
+- 无协议宿主 + `--dap`：fail closed（runner `no-protocol-host-flag`）。
 
 ## 3. 版本回退到既有 0.4.2 构建
 
-基线 dist + 基线宿主：`enabled=true` 无 flag 时首轮 `[]`；`--dap` 首轮 `["debug"]`。协议无 serial 的旧组合仍按旧语义工作。
+基线 dist + 基线宿主：`enabled=true` 无 flag 时首轮 `[]`；`--dap` 首轮 `["debug"]`。协议无 serial 的旧组合仍按旧语义工作；新宿主也接受旧 DAP 缺省 serial 的 reply（仅拒绝出现但不匹配的 serial）。
 
 ## 4. 旧 parser 遇到新字段
 

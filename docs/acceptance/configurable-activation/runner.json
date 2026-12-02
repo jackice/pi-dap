@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-02T10:32:13.172Z",
+  "capturedAt": "2026-12-02T12:44:21.979Z",
   "platform": "darwin",
   "arch": "arm64",
   "host": "/Users/jackice/dev/src/github.com/jackice/dotfiles/pi/.pi/agent/extensions/dap-host-policy.ts",
@@ -60,6 +60,28 @@
     },
     {
       "name": "old-host-flag",
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "problems": []
+    },
+    {
+      "name": "no-protocol-host-flag",
+      "exit": 0,
+      "toolNames": [],
+      "problems": []
+    },
+    {
+      "name": "new-host-old-dap-flag",
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "problems": []
+    },
+    {
+      "name": "new-host-old-dap-config",
       "exit": 0,
       "toolNames": [],
       "problems": []

@@ -106,6 +106,7 @@ class Bridge {
   private candidate: { serial: number; scopeId: string; eligible: boolean } | undefined;
   private readonly suppressedSerials = new Set<number>();
   private ensureTask: Promise<void> | undefined;
+  private cleanupTask: Promise<void> | undefined;
 
   constructor(pi: ExtensionAPI, options: DapExtensionOptions) {
     this.pi = pi;
@@ -158,6 +159,8 @@ class Bridge {
       if (candidate !== undefined && candidate.serial === serial) this.bindCandidate(candidate);
     });
     this.pi.on("session_shutdown", async () => {
+      this.pendingIntent = false;
+      this.pendingIntentExplicit = false;
       await this.teardown("session_shutdown");
     });
     this.pi.on("session_tree", async () => {
@@ -207,6 +210,11 @@ class Bridge {
     }
     this.candidate = undefined;
     if (this.suppressedSerials.has(serial)) {
+      const previousScope = this.policy.currentScope;
+      const verified = eligible && this.checkWithHost(scopeId);
+      this.policy.reconcile(scopeId, verified);
+      if (previousScope !== undefined && previousScope !== scopeId) void this.teardown("scope changed");
+      if (!verified) void this.cleanupIfActive();
       reply({ scopeId, enabled: false, sessionSerial: serial });
       return;
     }
@@ -306,6 +314,8 @@ class Bridge {
     }
     if (command === "off") {
       this.policy.setIntent(false);
+      this.pendingIntent = false;
+      this.pendingIntentExplicit = false;
       this.suppressedSerials.add(this.sessionSerial);
       await this.cleanupIfActive();
       this.pi.events.emit(CHANNEL_CHANGED, {
@@ -339,13 +349,18 @@ class Bridge {
   }
 
   private async createServiceFor(ctx: ExtensionContext): Promise<void> {
+    if (this.cleanupTask !== undefined) await this.cleanupTask;
     if (!this.policy.canDeclare()) return;
     const scopeId = this.policy.currentScope;
     const root = await canonicalize(ctx.cwd);
     if (root === undefined) return;
     if (!this.policy.canDeclare() || this.policy.currentScope !== scopeId) return;
-    if (this.service !== undefined && this.root === root) return;
-    if (this.service !== undefined) await this.teardown("workspace changed");
+    if (this.service !== undefined) {
+      if (this.service.residueDiagnostic() !== undefined) return;
+      if (this.root === root) return;
+      await this.teardown("workspace changed");
+      if (this.service !== undefined) return;
+    }
     const loaded = await loadUserConfig(this.options.agentDir ?? getAgentDir());
     if (!this.policy.canDeclare() || this.policy.currentScope !== scopeId) return;
     this.config = loaded.config;
@@ -467,6 +482,9 @@ class Bridge {
 
   private async revokeAndCleanup(reason: string): Promise<void> {
     this.policy.setIntent(false);
+    this.pendingIntent = false;
+    this.pendingIntentExplicit = false;
+    this.suppressedSerials.add(this.sessionSerial);
     await this.cleanupIfActive();
     await this.teardown(reason);
     this.pi.events.emit(CHANNEL_CHANGED, {
@@ -476,15 +494,38 @@ class Bridge {
   }
 
   private async cleanupIfActive(): Promise<void> {
-    if (this.service === undefined) return;
-    await this.service.dispose("authorization revoked");
+    const service = this.service;
+    if (service === undefined) return;
+    if (service.session === undefined && service.residueDiagnostic() !== undefined) {
+      await service.terminate();
+      return;
+    }
+    await this.disposeService(service, "authorization revoked");
   }
 
   private async teardown(reason: string): Promise<void> {
     const service = this.service;
-    this.service = undefined;
-    this.root = undefined;
-    if (service !== undefined) await service.dispose(reason);
+    if (service === undefined) {
+      this.root = undefined;
+      return;
+    }
+    await this.disposeService(service, reason);
+  }
+
+  private async disposeService(service: DebugService, reason: string): Promise<void> {
+    const task = (async () => {
+      await service.dispose(reason);
+      if (this.service === service && service.residueDiagnostic() === undefined) {
+        this.service = undefined;
+        this.root = undefined;
+      }
+    })();
+    this.cleanupTask = task;
+    try {
+      await task;
+    } finally {
+      if (this.cleanupTask === task) this.cleanupTask = undefined;
+    }
   }
 
   private configWarnings(): number {

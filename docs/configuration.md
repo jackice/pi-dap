@@ -144,27 +144,39 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 export default function policy(pi: ExtensionAPI): void {
   let scopeId = randomUUID();
   let eligible = true;
+  let sessionSerial = 0;
 
   const reconcile = (): void => {
     const current = pi.getActiveTools();
     const base = current.filter((name) => name !== "debug");
+    const scope = scopeId;
+    const serial = sessionSerial;
     let reply: { scopeId: string; enabled: boolean } | undefined;
     pi.events.emit("pi-dap:policy:v1:reconcile", {
-      scopeId,
+      scopeId: scope,
       eligible,
+      ...(serial > 0 ? { sessionSerial: serial } : {}),
       reply: (value: unknown) => {
         if (reply !== undefined) return;
         if (typeof value !== "object" || value === null) return;
         const record = value as Record<string, unknown>;
-        if (record.scopeId !== scopeId || typeof record.enabled !== "boolean") return;
-        reply = { scopeId, enabled: record.enabled };
+        if (record.scopeId !== scope) return;
+        if (record.sessionSerial !== undefined && record.sessionSerial !== serial) return;
+        if (typeof record.enabled !== "boolean") return;
+        reply = { scopeId: scope, enabled: record.enabled };
       },
     });
     const enabled = eligible && reply?.enabled === true;
     pi.setActiveTools(enabled ? [...base, "debug"] : base);
   };
 
-  pi.events.on("pi-dap:policy:v1:changed", reconcile);
+  pi.events.on("pi-dap:policy:v1:changed", (value) => {
+    if (typeof value !== "object" || value === null) return;
+    const record = value as Record<string, unknown>;
+    if (record.scopeId !== scopeId) return;
+    if (record.sessionSerial !== undefined && record.sessionSerial !== sessionSerial) return;
+    reconcile();
+  });
   pi.events.on("pi-dap:policy:v1:check", (value) => {
     if (typeof value !== "object" || value === null) return;
     const record = value as Record<string, unknown>;
@@ -172,6 +184,7 @@ export default function policy(pi: ExtensionAPI): void {
     (record.reply as (answer: unknown) => void)({ scopeId, eligible });
   });
   pi.on("session_start", async (_event, ctx) => {
+    sessionSerial += 1;
     eligible = ctx.isProjectTrusted();
     scopeId = randomUUID();
     reconcile();
@@ -188,7 +201,7 @@ export default function policy(pi: ExtensionAPI): void {
 }
 ```
 
-The host is the only module that calls `setActiveTools()`. `pi-dap` registers the tool with `defaultActive: false` and hides its declaration when the policy does not allow it.
+`sessionSerial` is required for `enabled`-driven activation: a legacy host without it keeps only the explicit `--dap`/SDK/manual path. The host is the only module that calls `setActiveTools()`. `pi-dap` registers the tool with `defaultActive: false` and hides its declaration when the policy does not allow it.
 
 ## Java workspace import
 

@@ -64,6 +64,7 @@ export class DebugService {
   private readonly options: ServiceOptions;
   private active: ActiveSession | undefined;
   private cleaning: Promise<void> | undefined;
+  private starting = false;
   private residueValue: Residue | undefined;
   private residueSession: DebugSession | undefined;
   private generationValue: number;
@@ -89,6 +90,15 @@ export class DebugService {
   async launch(input: DebugToolInput): Promise<DebugResult<SessionSnapshot>> {
     const blocked = this.startBlocked();
     if (blocked !== undefined) return blocked;
+    this.starting = true;
+    try {
+      return await this.launchInternal(input);
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async launchInternal(input: DebugToolInput): Promise<DebugResult<SessionSnapshot>> {
     const profileEntry = input.profile === undefined ? undefined : this.options.config.profiles?.[input.profile];
     const profile = profileEntry?.request === "launch" ? profileEntry : undefined;
     const adapterId = this.selectAdapter(input.adapter, profile?.adapter, input.program ?? profile?.program);
@@ -234,6 +244,18 @@ export class DebugService {
   ): Promise<DebugResult<SessionSnapshot>> {
     const blocked = this.startBlocked();
     if (blocked !== undefined) return blocked;
+    this.starting = true;
+    try {
+      return await this.attachInternal(input, approval);
+    } finally {
+      this.starting = false;
+    }
+  }
+
+  private async attachInternal(
+    input: DebugToolInput,
+    approval: { mode: "interactive" } | { mode: "preauthorized" } | undefined,
+  ): Promise<DebugResult<SessionSnapshot>> {
     const profileName = input.profile;
     if (profileName === undefined) return failed("error", this.state(), "E_INPUT", ["attach requires an approved profile"]);
     const profile = this.options.config.profiles?.[profileName];
@@ -559,6 +581,9 @@ export class DebugService {
   }
 
   private startBlocked(): DebugResult<SessionSnapshot> | undefined {
+    if (this.starting) {
+      return failed("error", this.state(), "E_BUSY", ["another debug session is starting"]);
+    }
     if (this.cleaning !== undefined) {
       return failed("error", this.state(), "E_BUSY", ["previous debug session is still cleaning up"]);
     }

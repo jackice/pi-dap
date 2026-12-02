@@ -64,3 +64,13 @@ Out of scope：原 LSP/DAP 协议实现、适配器解析、真实工具链内�
 - macOS 上 Go/Rust PID attach 超时：环境限制，未改相关代码。
 - 同一 Pi 内 20 次 new 的专项样本未单独采集。
 - D24 子代理 restricted 真实会话未执行。
+
+## 第一轮评审修复（待重审）
+
+- DAP `/dap off`、tree/compact、shutdown 同步清 `pendingIntent`/`pendingIntentExplicit`；legacy host 不再复活显式 off。
+- DAP 抑制分支仍更新 `policy` 当前 scope，tree/compact 后可显式 `/dap on`。
+- LSP `epoch` 在 `disable()` 入口同步递增；`session_start` 读配置前捕获 token，`enable` 发布前校验；新增 deferred `loadConfig` + off 单测。
+- DAP `DebugService` 在首个 await 前登记 `starting`，并发 launch 第二个返回 `E_BUSY`；新增并发单测。
+- bridge 增加 cleanup barrier：teardown 保留 service 直到清理完成，residue 阻止新 service；`/dap off` 对 residue 走 `terminate` 重试。
+- 新宿主接受旧 DAP 缺省 serial 的 reply，仅拒绝出现但不匹配的 serial。
+- 验收 runner/perf 每次删除 capture 并断言 `call===0`/30 样本；新增真实旧宿主 fixture 与新宿主+旧 DAP 交叉用例。

@@ -375,6 +375,54 @@ describe("Pi bridge", () => {
     expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
   });
 
+  it("returns only one successful session for concurrent first launches", async () => {
+    const { pi, tool, root } = await harness({
+      adapters: { python: { command: [process.execPath, fixturePath] } },
+    });
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await pi.commands.get("dap")!("on", ctx);
+    const launch = () =>
+      tool.execute(
+        "id",
+        { action: "launch", adapter: "python", program: join(root, "main.py"), args: [] },
+        undefined,
+        undefined,
+        ctx,
+      );
+    const [first, second] = await Promise.all([launch(), launch()]);
+    const failures = [first, second].filter((result) => result.isError === true);
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.content[0]?.text).toContain("E_BUSY");
+    await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+  });
+
+  it("keeps an explicit off disabled during a legacy host reconcile", async () => {
+    const { pi, tool, root } = await harness(undefined, true);
+    host(pi.events, "scope-1");
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, context(root));
+    const ctx = context(root);
+    await pi.commands.get("dap")!("off", ctx);
+    reconcile(pi.events, "scope-1");
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+  });
+
+  it("binds a rotated scope while suppressed so an explicit on can recover", async () => {
+    const { pi, tool, root } = await harness({ enabled: true }, false);
+    const ctx = context(root);
+    serialHost(pi.events, "scope-1", 1);
+    emitSerial(pi.events, "scope-1", 1);
+    await pi.fire("session_start", { type: "session_start", reason: "new" }, ctx);
+    expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+    await pi.commands.get("dap")!("off", ctx);
+    expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
+    serialHost(pi.events, "scope-2", 1);
+    emitSerial(pi.events, "scope-2", 1);
+    await pi.commands.get("dap")!("on", ctx);
+    expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+  });
+
   it("enables from user config when the host reconciles first and a new session needs it", async () => {
     const { pi, tool, root } = await harness(
       { enabled: true, adapters: { python: { command: [process.execPath, fixturePath] } } },
