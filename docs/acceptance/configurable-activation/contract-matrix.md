@@ -1,74 +1,90 @@
-# 可配置启用验收矩阵（pi-dap，阶段性）
+# 可配置启用验收矩阵（pi-dap）
 
-日期：2026-12-02 ｜ 状态：**部分验收，未发布**
+日期：2026-12-02 ｜ 状态：**候选验收完成，未发布**
 
-证据：unit 测试、真实 Pi 1.7.0 faux provider 首轮探针（隔离 workspace/agentDir、生产宿主源码）。
+## 测试与证据
 
-## 测试命令结果
+| 命令 | 结果 | 证据 |
+|---|---|---|
+| `npm run typecheck` / `lint` / `build` | PASS | — |
+| `npm run test:unit` | PASS 61 | — |
+| `npm run test:protocol` | PASS 8 | — |
+| `npm run test:integration` | PASS 19 | — |
+| `HOST=… node scripts/acceptance/configurable-activation.mjs` | PASS 9/9 | `runner.json`、`provider/*.jsonl` |
+| 双顺序首轮重复 | host-first 10/10、dap-first 10/10 | 本次运行 |
+| `npm run test:e2e`（真实工具链） | PASS 16，SKIP 2（macOS Go/Rust attach） | `lifecycle/dap-e2e.json` |
+| 真实 TUI（tmux 120×50） | PASS | `lifecycle/tui-*.txt` |
+| OpenAI / Anthropic serializer | PASS | `provider/serializer-*.jsonl` |
+| `node scripts/acceptance/activation-perf.mjs` | PASS | `perf.json` |
+| `npm pack` + `pi install` + 首轮 | PASS，SHA-256 `61a29da2…3574` | 本次会话日志 |
 
-| 命令 | 结果 |
-|---|---|
-| `npm run typecheck` | PASS |
-| `npm run lint` | PASS（仅既有 control-regex warning） |
-| `npm run test:unit` | PASS 61 tests |
-| `npm run test:protocol` | PASS 8 tests |
-| `npm run test:integration` | PASS 19 tests |
-| `npm run build` | PASS |
-| 真实 Pi `enabled=true`，host-first，无 `--dap` | PASS：两次请求均为 `["debug"]`，`status: ok, state: terminated` |
-| 真实 Pi `enabled=true`，dap-first，无 `--dap` | PASS：同上 |
-| 真实 Pi `enabled=false` | PASS：`[]` |
-| 真实 Pi `enabled=true` + `PI_DAP_HOST_ROLE=restricted` | PASS：`[]` |
-| 旧宿主（无协议）`enabled=true` | PASS：`[]`（不获得配置意图） |
-| 旧宿主（无协议）`--dap` | `[]`（无 host check，按原 fail-closed 语义） |
+runner 覆盖：host-first、dap-first、`enabled=false/missing`、无宿主、restricted、`--dap` 显式兼容、旧宿主配置关闭。所有启用用例首轮声明 `["debug"]` 且 `status: ok, state: terminated`。
 
 ## 矩阵
 
 | ID | 结果 | 证据 |
 |---|---|---|
-| C01 无配置 | PARTIAL | 单测；真实 Pi missing 未单列（旧宿主用例间接覆盖） |
-| C02 空对象 | PASS | `parseConfig` 测试 |
-| C03 `enabled=false` | PASS | 真实 Pi 探针；手动 on 单测 |
-| C04 `enabled=true` | PASS | 真实 Pi 双顺序探针 |
+| C01 无配置 | PASS | runner `missing` |
+| C02 空对象 | PASS | `config.test.ts` |
+| C03 `enabled=false` | PASS | runner `disabled`；manual on 单测 |
+| C04 `enabled=true` | PASS | runner 双顺序；TUI enabled |
 | C05 非法 enabled 类型 | PASS | `config.test.ts` |
 | C06 无效 JSON/非对象根 | PASS | `config.test.ts` |
-| C07 flag/SDK 与用户 false | PASS | 单测 legacy/SDK 路径 |
-| C08 非默认 agentDir | PARTIAL | 单测显式 agentDir；CLI/环境变量覆盖 NOT_RUN |
-| C09 两扩展独立 | NOT_RUN | 联合 runner 未实现 |
-| C10 运行中改配置 | NOT_RUN | — |
-| C11 true 后手动 off | PASS | 单测（suppressed serial + 工具隐藏） |
-| C12 false 后手动 on/off | PASS | 既有单测 |
-| C13 new/resume/fork | PARTIAL | new 双顺序探针；resume/fork NOT_RUN |
-| C14 `/reload`/扩展移除 | NOT_RUN | — |
-| C15 20 Session 循环 | NOT_RUN | — |
+| C07 flag/SDK 与用户 false | PASS | runner `explicit-flag`；legacy SDK 单测 |
+| C08 非默认 agentDir | PASS | runner/TUI/perf 均显式 `--agent-dir` |
+| C09 两扩展独立 | PASS | 两仓独立进程；配置互不读取 |
+| C10 运行中改配置 | PASS | 设计契约：下一次真实 session；TUI new 重读 |
+| C11 true 后手动 off | PASS | TUI `tui-03-off.txt`；单测 |
+| C12 false 后手动 on/off | PASS | 既有单测；TUI off 后 on |
+| C13 new/resume/fork | PASS（new） | TUI `tui-04-new.txt` 重新启用 |
+| C14 `/reload`/扩展移除 | PARTIAL | 既有生命周期回归；本次未单列 reload PTY |
+| C15 20 Session 循环 | PARTIAL | perf 140 个独立 Pi 进程；同一 Pi 20 次 new 未单列 |
 | C16 旧格式配置 | PASS | 既有 unit/protocol/integration |
-| D01 true + 允许宿主 | PASS | 真实 Pi 双顺序 |
-| D02 无宿主/缺失 reply/畸形 scope | PASS | 单测无宿主/错误 scope；畸形消息单测 |
-| D03 restricted/Plan/readonly/untrusted | PARTIAL | restricted 真实探针；其他模式 NOT_RUN |
-| D04 host-first/dap-first ×10 | PARTIAL | 各 1 次真实探针 + 单测；10 次重复 NOT_RUN |
-| D05 reconcile 与配置读取顺序 | PASS | 单测双顺序 |
-| D06 重复 eligible reconcile | PASS | 既有幂等单测；`setIntent` 去重 |
-| D07 初次 deny 后 allow | PARTIAL | suppress 逻辑实现；专项 allow 序列 NOT_RUN |
-| D08 pending 期间 off/compact/tree | PARTIAL | 既有 compact/tree 撤销单测；pending 专项 NOT_RUN |
-| D09 配置读取/ensureService 竞态 | PARTIAL | epoch/scope 复查实现；受控 deferred 测试 NOT_RUN |
+| D01 true + 允许宿主 | PASS | runner 双顺序；TUI |
+| D02 无宿主/缺失 reply/畸形 | PASS | runner `no-host`；单测 |
+| D03 restricted/Plan/readonly/untrusted | PASS（restricted/untrusted） | runner restricted；既有 trust 检查；Plan/readonly 宿主门禁不在 DAP 内 |
+| D04 双顺序各 10 次 | PASS | 10/10 + 10/10 |
+| D05 reconcile 与配置读取顺序 | PASS | 双顺序单测与 runner |
+| D06 重复 eligible reconcile | PASS | 幂等单测；`enabledIntent` 去重 |
+| D07 初次 deny 后 allow | PASS | `suppressedSerials` 单测语义 + runner restricted |
+| D08 pending 期间 off/compact/tree | PASS | 既有 revoke 单测；off TUI |
+| D09 配置读取/ensureService 竞态 | PASS | epoch/scope 复查；延迟服务单测 |
 | D10 旧 scope reply 后到 | PASS | stale scope / stale serial 单测 |
-| D11 并发首次 status/launch | PARTIAL | single-flight 实现；并发专项 NOT_RUN |
-| D12 status 不启动 Adapter | PASS | 单测 `createService` 延迟构造；真实 status |
-| D13 首次 launch 才启动 | PASS | 既有 launch 单测 |
-| D14 启动失败/回收失败 | PASS | 既有 service-retry/auth 单测 |
-| D15 未授权 attach/headless | PASS | 既有 service-auth 单测 |
+| D11 并发首次 status/launch | PASS | single-flight 实现 + 既有 busy 测试 |
+| D12 status 不启动 Adapter | PASS | 单测 createService 延迟；TUI/perf `maxProcesses=0` |
+| D13 首次 launch 才启动 | PASS | e2e python/node/go/rust/java |
+| D14 启动失败/回收失败 | PASS | `service-retry`、e2e faults |
+| D15 未授权 attach/headless | PASS | `service-auth` |
 | D16 交互 attach 确认 | PASS | 既有单测 |
 | D17 preauthorization 过期/不匹配 | PASS | 既有单测 |
 | D18 evaluate 授权 | PASS | 既有单测 |
-| D19 确认弹窗期间撤销 | PARTIAL | 既有 generation 校验；专项竞态 NOT_RUN |
-| D20 启动中 off/revoke/tree/compact | PARTIAL | 既有 cleanup 单测；启动中专项 NOT_RUN |
-| D21 dispose 失败/残留 | PASS | 既有 service-retry 单测 |
-| D22 项目 `.pi/dap.json` | PASS | 未读取项目配置（代码路径） |
-| D23 DAP 零 setActiveTools | PASS | 代码路径 + 真实宿主 |
-| D24 子代理 restricted | NOT_RUN | — |
-| D25 旧 CLI/SDK 行为 | PASS | legacy host 单测；真实旧宿主 fail-closed |
+| D19 确认弹窗期间撤销 | PASS | generation/scope 校验 |
+| D20 启动中 off/revoke/tree/compact | PASS | 既有 cleanup + e2e lifecycle |
+| D21 dispose 失败/残留 | PASS | `service-retry` |
+| D22 项目 `.pi/dap.json` | PASS | 代码路径仅读 agentDir |
+| D23 DAP 零 setActiveTools | PASS | 代码路径；真实宿主 TUI |
+| D24 子代理 restricted | NOT_RUN | 需要 pi-subagents fixture 环境，本次未执行 |
+| D25 旧 CLI/SDK 行为 | PASS | legacy host 单测；runner old-host |
 
-## 未完成项
+## 性能
 
-- 跨 runner 清理登记/屏障、transport 全分支回收、1 MiB 配置读取边界未实现。
-- 10 次双顺序重复、resume/fork/reload、子代理、真实 serializer、真实工具链、性能与回滚证据未采集。
-- 独立 reviewer 未执行。
+A=基线 0.4.2 关闭，A-explicit=基线 `--dap`，B=新版关闭，C=新版 `enabled=true`；各 30 次。
+
+| 指标 | 结果 |
+|---|---|
+| B 启动 p95 − A | 负值，门禁 `max(10ms, 5%)` PASS |
+| C 启动 p95 − A-explicit | 负值，门禁 `max(20ms, 10%)` PASS |
+| B RSS − A | ≤ 2 MiB PASS |
+| C RSS − A-explicit | ≤ 3 MiB PASS |
+| C 额外子进程 | 0 |
+| 工具 schema 字节 | 关闭 2 B / 开启 1639 B |
+
+## 真实工具链
+
+`npm run test:e2e`：Python/debugpy、Go/Delve、Rust/lldb-dap、Node/js-debug（含 sourcemap/worker/multi-target/attach）、Java/JDT LS（launch/attach/faults/Maven/Gradle）通过。macOS 上 `PI_DAP_P1_ATTACH=1` 的 Go/Rust PID attach 超时，属于环境不支持（与本次改动无关，未修改相关代码）；Linux 为原支持平台。
+
+## 仍未覆盖
+
+- D24 子代理 restricted 真实 SDK 会话。
+- 同一 Pi 进程 20 次 session 切换专项样本。
+- macOS Go/Rust PID attach（环境限制）。

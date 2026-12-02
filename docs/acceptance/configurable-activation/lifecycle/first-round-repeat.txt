@@ -1,0 +1,2 @@
+host-first debug-first-round 10/10
+dap-first debug-first-round 10/10

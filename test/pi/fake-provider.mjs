@@ -34,6 +34,10 @@ export default function fakeProvider(pi) {
         );
       }
       calls += 1;
+      const hold = process.env.PI_ACTIVATION_HOLD_MS;
+      if (hold !== undefined && calls === 1) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(hold));
+      }
       if (calls === 1 && tools.some((tool) => tool.name === "debug")) {
         return fauxAssistantMessage(fauxToolCall("debug", { action: "status" }));
       }

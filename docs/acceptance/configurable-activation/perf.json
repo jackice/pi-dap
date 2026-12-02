@@ -1,0 +1,1406 @@
+{
+  "capturedAt": "2026-12-02T10:47:40.724Z",
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v25.9.0",
+  "samples": [
+    {
+      "arm": "A",
+      "index": 0,
+      "elapsedMs": 1.5731250000008004,
+      "rssKb": 416,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 0,
+      "elapsedMs": 2.1359169999996084,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 0,
+      "elapsedMs": 2.287916999999652,
+      "rssKb": 752,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 0,
+      "elapsedMs": 1.2969170000014856,
+      "rssKb": 544,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 1,
+      "elapsedMs": 1.991834000000381,
+      "rssKb": 320,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 1,
+      "elapsedMs": 1.9382079999995767,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 1,
+      "elapsedMs": 1.4690000000009604,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 1,
+      "elapsedMs": 1.7425839999996242,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 2,
+      "elapsedMs": 2.2743329999975685,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 2,
+      "elapsedMs": 1.097541999999521,
+      "rssKb": 144,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 2,
+      "elapsedMs": 1.2665839999972377,
+      "rssKb": 720,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 2,
+      "elapsedMs": 2.2990830000017013,
+      "rssKb": 640,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 3,
+      "elapsedMs": 1.0252089999994496,
+      "rssKb": 368,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 3,
+      "elapsedMs": 1.9005419999994047,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 3,
+      "elapsedMs": 2.2587920000005397,
+      "rssKb": 144,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 3,
+      "elapsedMs": 0.9256669999995211,
+      "rssKb": 368,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 4,
+      "elapsedMs": 2.192542000000685,
+      "rssKb": 512,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 4,
+      "elapsedMs": 1.956625000002532,
+      "rssKb": 688,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 4,
+      "elapsedMs": 0.9032910000023548,
+      "rssKb": 688,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 4,
+      "elapsedMs": 2.468209000002389,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 5,
+      "elapsedMs": 2.149375000000873,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 5,
+      "elapsedMs": 0.8644580000000133,
+      "rssKb": 672,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 5,
+      "elapsedMs": 2.1553750000020955,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 5,
+      "elapsedMs": 1.7847920000021986,
+      "rssKb": 704,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 6,
+      "elapsedMs": 1.2992919999996957,
+      "rssKb": 240,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 6,
+      "elapsedMs": 2.0903330000001006,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 6,
+      "elapsedMs": 2.157374999998865,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 6,
+      "elapsedMs": 1.060124999999971,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 7,
+      "elapsedMs": 1.2832909999997355,
+      "rssKb": 672,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 7,
+      "elapsedMs": 1.8732920000002196,
+      "rssKb": 656,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 7,
+      "elapsedMs": 1.5105840000032913,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 7,
+      "elapsedMs": 1.8493339999986347,
+      "rssKb": 736,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 8,
+      "elapsedMs": 1.8829160000022966,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 8,
+      "elapsedMs": 2.113459000000148,
+      "rssKb": 160,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 8,
+      "elapsedMs": 1.8144160000010743,
+      "rssKb": 512,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 8,
+      "elapsedMs": 1.5707499999989523,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 9,
+      "elapsedMs": 1.6670830000002752,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 9,
+      "elapsedMs": 2.255291000001307,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 9,
+      "elapsedMs": 1.4766660000022966,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 9,
+      "elapsedMs": 1.7766670000055456,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 10,
+      "elapsedMs": 1.9970419999954174,
+      "rssKb": 224,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 10,
+      "elapsedMs": 2.3512919999993755,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 10,
+      "elapsedMs": 0.9492089999985183,
+      "rssKb": 672,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 10,
+      "elapsedMs": 0.9082500000004075,
+      "rssKb": 1232,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 11,
+      "elapsedMs": 1.7004159999996773,
+      "rssKb": 592,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 11,
+      "elapsedMs": 2.0568750000020373,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 11,
+      "elapsedMs": 1.4337499999965075,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 11,
+      "elapsedMs": 2.2194579999995767,
+      "rssKb": 208,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 12,
+      "elapsedMs": 0.8638750000027358,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 12,
+      "elapsedMs": 1.3305830000026617,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 12,
+      "elapsedMs": 1.4798330000048736,
+      "rssKb": 272,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 12,
+      "elapsedMs": 1.9390410000050906,
+      "rssKb": 640,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 13,
+      "elapsedMs": 1.5992080000069109,
+      "rssKb": 240,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 13,
+      "elapsedMs": 1.9292079999941052,
+      "rssKb": 304,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 13,
+      "elapsedMs": 1.7160000000003492,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 13,
+      "elapsedMs": 1.9842499999940628,
+      "rssKb": 592,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 14,
+      "elapsedMs": 1.5497919999979786,
+      "rssKb": 240,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 14,
+      "elapsedMs": 1.7998750000042492,
+      "rssKb": 656,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 14,
+      "elapsedMs": 2.168791999996756,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 14,
+      "elapsedMs": 2.064041999998153,
+      "rssKb": 528,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 15,
+      "elapsedMs": 1.133084000000963,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 15,
+      "elapsedMs": 1.9498329999987618,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 15,
+      "elapsedMs": 3.655040999998164,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 15,
+      "elapsedMs": 0.9782090000007884,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 16,
+      "elapsedMs": 2.3019579999963753,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 16,
+      "elapsedMs": 0.960624999999709,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 16,
+      "elapsedMs": 1.1156669999982114,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 16,
+      "elapsedMs": 2.1080829999991693,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 17,
+      "elapsedMs": 1.9047499999942374,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 17,
+      "elapsedMs": 0.8968749999985448,
+      "rssKb": 640,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 17,
+      "elapsedMs": 1.956917000003159,
+      "rssKb": 656,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 17,
+      "elapsedMs": 2.2036669999943115,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 18,
+      "elapsedMs": 1.080999999998312,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 18,
+      "elapsedMs": 1.0787080000009155,
+      "rssKb": 672,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 18,
+      "elapsedMs": 1.8903749999954016,
+      "rssKb": 688,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 18,
+      "elapsedMs": 0.9097079999992275,
+      "rssKb": 688,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 19,
+      "elapsedMs": 1.4992080000010901,
+      "rssKb": 192,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 19,
+      "elapsedMs": 1.9902500000025611,
+      "rssKb": 704,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 19,
+      "elapsedMs": 0.9018330000035348,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 19,
+      "elapsedMs": 1.8827909999963595,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 20,
+      "elapsedMs": 2.2038330000068527,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 20,
+      "elapsedMs": 1.5051249999960419,
+      "rssKb": 240,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 20,
+      "elapsedMs": 1.3596249999973224,
+      "rssKb": 688,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 20,
+      "elapsedMs": 2.2740000000048894,
+      "rssKb": 656,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 21,
+      "elapsedMs": 1.2572080000099959,
+      "rssKb": 304,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 21,
+      "elapsedMs": 1.7486669999925653,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 21,
+      "elapsedMs": 1.624958999993396,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 21,
+      "elapsedMs": 1.476250000006985,
+      "rssKb": 240,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 22,
+      "elapsedMs": 2.424916000003577,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 22,
+      "elapsedMs": 1.8481250000040745,
+      "rssKb": 624,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 22,
+      "elapsedMs": 1.5673329999990528,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 22,
+      "elapsedMs": 2.174249999996391,
+      "rssKb": 720,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 23,
+      "elapsedMs": 1.1014589999977034,
+      "rssKb": 432,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 23,
+      "elapsedMs": 1.8232500000012806,
+      "rssKb": 672,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 23,
+      "elapsedMs": 1.8901670000050217,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 23,
+      "elapsedMs": 1.298957999999402,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 24,
+      "elapsedMs": 2.1407499999913853,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 24,
+      "elapsedMs": 2.46220799999719,
+      "rssKb": 752,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 24,
+      "elapsedMs": 0.9685829999943962,
+      "rssKb": 368,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 24,
+      "elapsedMs": 2.075790999995661,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 25,
+      "elapsedMs": 2.077625000005355,
+      "rssKb": 672,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 25,
+      "elapsedMs": 0.9906670000054874,
+      "rssKb": 672,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 25,
+      "elapsedMs": 1.5974999999889405,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 25,
+      "elapsedMs": 1.060542000006535,
+      "rssKb": 656,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 26,
+      "elapsedMs": 0.9407090000022436,
+      "rssKb": 448,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 26,
+      "elapsedMs": 2.147540999998455,
+      "rssKb": 656,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 26,
+      "elapsedMs": 2.159958000003826,
+      "rssKb": 704,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 26,
+      "elapsedMs": 0.8903749999881256,
+      "rssKb": 144,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 27,
+      "elapsedMs": 1.8683339999988675,
+      "rssKb": 656,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 27,
+      "elapsedMs": 1.8490409999940312,
+      "rssKb": 688,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 27,
+      "elapsedMs": 0.90274999999383,
+      "rssKb": 752,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 27,
+      "elapsedMs": 2.0947920000035083,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A",
+      "index": 28,
+      "elapsedMs": 2.105083000002196,
+      "rssKb": 112,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 28,
+      "elapsedMs": 0.884541999999783,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 28,
+      "elapsedMs": 2.2132089999940945,
+      "rssKb": 32,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "C",
+      "index": 28,
+      "elapsedMs": 2.0220419999968726,
+      "rssKb": 656,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "C",
+      "index": 29,
+      "elapsedMs": 1.4416249999922002,
+      "rssKb": 128,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "B",
+      "index": 29,
+      "elapsedMs": 0.9901669999962905,
+      "rssKb": 272,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    },
+    {
+      "arm": "A-explicit",
+      "index": 29,
+      "elapsedMs": 0.9838750000053551,
+      "rssKb": 752,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [
+        "debug"
+      ],
+      "toolBytes": 1639
+    },
+    {
+      "arm": "A",
+      "index": 29,
+      "elapsedMs": 1.1483329999900889,
+      "rssKb": 352,
+      "processCount": 0,
+      "exit": 0,
+      "toolNames": [],
+      "toolBytes": 2
+    }
+  ],
+  "stats": {
+    "A": {
+      "n": 30,
+      "p50": 1.8170630000004167,
+      "p95": 2.3019579999963753,
+      "rssMedianKb": 216,
+      "toolNames": [
+        "[]"
+      ],
+      "toolBytes": [
+        2
+      ],
+      "maxProcesses": 0
+    },
+    "A-explicit": {
+      "n": 30,
+      "p50": 1.6704794999968726,
+      "p95": 2.46220799999719,
+      "rssMedianKb": 200,
+      "toolNames": [
+        "[\"debug\"]"
+      ],
+      "toolBytes": [
+        1639
+      ],
+      "maxProcesses": 0
+    },
+    "B": {
+      "n": 30,
+      "p50": 1.8361454999976559,
+      "p95": 2.255291000001307,
+      "rssMedianKb": 480,
+      "toolNames": [
+        "[]"
+      ],
+      "toolBytes": [
+        2
+      ],
+      "maxProcesses": 0
+    },
+    "C": {
+      "n": 30,
+      "p50": 1.6837494999999763,
+      "p95": 2.2990830000017013,
+      "rssMedianKb": 440,
+      "toolNames": [
+        "[\"debug\"]"
+      ],
+      "toolBytes": [
+        1639
+      ],
+      "maxProcesses": 0
+    }
+  },
+  "checks": [
+    {
+      "name": "B startup p95 vs A",
+      "actual": -0.04666699999506818,
+      "limit": 10
+    },
+    {
+      "name": "C startup p95 vs A-explicit",
+      "actual": -0.1631249999954889,
+      "limit": 20
+    },
+    {
+      "name": "B RSS median vs A",
+      "actual": 264,
+      "limit": 2048
+    },
+    {
+      "name": "C RSS median vs A-explicit",
+      "actual": 240,
+      "limit": 3072
+    }
+  ],
+  "pass": true,
+  "processCheck": true
+}

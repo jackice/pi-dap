@@ -32,6 +32,17 @@ The optional rich UI uses `@jackice/pi-ui` (`views/debug` subpath). Without it, 
 
 A minimal host extension is shown in [`docs/configuration.md`](docs/configuration.md). The reference host lives in the `dotfiles` repository at `pi/.pi/agent/extensions/dap-host-policy.ts`.
 
+## Acceptance
+
+```bash
+HOST=/abs/dap-host-policy.ts node scripts/acceptance/configurable-activation.mjs
+HOST=/abs/dap-host-policy.ts PI_DAP_BASELINE_DIST=/abs/baseline/dist/index.js \
+  PI_DAP_BASELINE_HOST=/abs/baseline-host.ts node scripts/acceptance/activation-perf.mjs
+```
+
+Evidence, contract matrix and performance samples live in
+[`docs/acceptance/configurable-activation/`](docs/acceptance/configurable-activation/).
+
 ## Usage
 
 ```text
