@@ -37,7 +37,7 @@ runner 覆盖：host-first、dap-first、`enabled=false/missing`、无宿主、r
 | C11 true 后手动 off | PASS | TUI `tui-03-off.txt`；单测 |
 | C12 false 后手动 on/off | PASS | 既有单测；TUI off 后 on |
 | C13 new/resume/fork | PASS（new） | TUI `tui-04-new.txt` 重新启用 |
-| C14 `/reload`/扩展移除 | PARTIAL | 既有生命周期回归；本次未单列 reload PTY |
+| C14 `/reload`/扩展移除 | PASS | `lifecycle/reload-before.txt` / `reload-after.txt`：reload 后 `dap enabled` |
 | C15 20 Session 循环 | PARTIAL | perf 140 个独立 Pi 进程；同一 Pi 20 次 new 未单列 |
 | C16 旧格式配置 | PASS | 既有 unit/protocol/integration |
 | D01 true + 允许宿主 | PASS | runner 双顺序；TUI |
