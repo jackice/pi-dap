@@ -126,7 +126,7 @@ Total: 90 tests. Linux x64 full run: 88 pass + 2 skipped (build tools absent at 
 | DT29 compaction/resume replay | PARTIAL | real tmux `/compact`: adapter/target cleaned, next provider request has no `debug` (`debug-absent`); resume/fork/tree/overflow retry NOT_RUN |
 | DT30 attach/evaluate confirmation | PASS | bridge confirm/authorization tests; headless preauth tests |
 | DT31 agentDir config isolation | PASS | config loader only reads `<agentDir>/dap.json`; unit tests |
-| DT32 bridge load order | PARTIAL | real Pi 1.7.0 tmux: both load orders declare `debug` only when enabled; no-bridge/no-`--dap` hidden; `/dap off` → `debug-absent`, `/dap on` → `debug-present`; restricted role stays absent; `/reload` preserves declaration; old-scope/duplicate-reply NOT_RUN |
+| DT32 bridge load order | PARTIAL | real Pi 1.7.0 tmux: both load orders declare `debug` only when enabled; no-bridge/no-`--dap` hidden; `/dap off` → `debug-absent`, `/dap on` → `debug-present`; restricted role stays absent; `/reload` preserves declaration; no-bridge + explicit `--tools debug` still declares `[]`; old-scope/duplicate-reply NOT_RUN |
 | U01–U08 | PARTIAL | DebugView suite/fallback/rich PASS; real faux + OpenAI/Anthropic/Responses payloads hide `details`; U06 1000 render/discard retained spread 0 MiB; U07 warm p95 0.000 ms; real tmux stopped launch/attach and compaction probes PASS; transcript/export and A/B NOT_RUN |
 | DU01a | PASS | pi-ui DebugView fixture suite (all kinds, widths 0..240) |
 | DU01b | PASS | real tmux PTY: launch/status/threads/stack/scopes/variables/set_breakpoint/continue/output/terminate cards via real debugpy; stopped launch (`stop entry`) and stopped attach (`stop breakpoint`) cards PASS; non-empty output PASS |
