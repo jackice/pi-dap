@@ -1,6 +1,6 @@
-# 独立质量审阅（第一轮）
+# 独立质量审阅
 
-日期：2026-12-02 ｜ 审阅者：OMP `reviewer` / QualityReview ｜ 结论：**FAIL（已修复，待重审）**
+日期：2026-12-02 ｜ 审阅者：OMP `reviewer` / QualityReview ｜ 第一轮结论：FAIL（已修复）；第二轮：无 Blocker/High
 
 ## 发现与处理
 
@@ -18,8 +18,13 @@
 | Low | tree/compact/shutdown 不清 pending | FIXED |
 | Low | 关键竞态测试缺失 | PARTIAL：新增 off/scope/并发 launch/epoch 测试；干净 deferred 全矩阵仍未覆盖 |
 
-## 保留说明
+## 第二轮复核（QualityRecheck）
 
-- D24 子代理 restricted 真实会话：NOT_RUN。
-- macOS Go/Rust PID attach：环境限制，代码未改。
-- 跨 runner 清理登记、1 MiB 配置读取硬化：计划内遗留，未宣称完成。
+结论：无 Blocker/High；B1、H1–H3、M1/M2/M3/M5/L1 全部 FIXED。M4 由 `whenIdle()` 修复启动窗口，但复核发现并发 cleanup 覆盖与 idle interval 泄漏；已补：
+
+- `disposeService` 对同一 service 复用 `cleanupTask`，避免第二个 no-op dispose 提前清空引用。
+- `dispose()` 在 `whenIdle()` 后再次 `stopIdleTimer()`。
+- dispose 抛错时记录 residue，阻止不安全重启。
+
+剩余：L2 的 off-during-start/并发 dispose 专项测试未单列；D24、跨 runner 清理登记、1 MiB 硬化仍为已知遗留。
+

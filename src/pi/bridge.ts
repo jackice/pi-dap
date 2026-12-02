@@ -107,6 +107,7 @@ class Bridge {
   private readonly suppressedSerials = new Set<number>();
   private ensureTask: Promise<void> | undefined;
   private cleanupTask: Promise<void> | undefined;
+  private cleanupService: DebugService | undefined;
 
   constructor(pi: ExtensionAPI, options: DapExtensionOptions) {
     this.pi = pi;
@@ -513,20 +514,28 @@ class Bridge {
   }
 
   private async disposeService(service: DebugService, reason: string): Promise<void> {
+    if (this.cleanupService === service && this.cleanupTask !== undefined) return this.cleanupTask;
     const task = (async () => {
-      await service.dispose(reason);
+      try {
+        await service.dispose(reason);
+      } catch (error) {
+        service.recordCleanupFailure(error instanceof Error ? error.message : String(error));
+        return;
+      }
       if (this.service === service && service.residueDiagnostic() === undefined) {
         this.service = undefined;
         this.root = undefined;
       }
     })();
+    this.cleanupService = service;
     this.cleanupTask = task;
     try {
       await task;
-    } catch {
-      // 保留 service 供 `/dap off` 重试；不把清理异常泄漏为未处理 rejection。
     } finally {
-      if (this.cleanupTask === task) this.cleanupTask = undefined;
+      if (this.cleanupTask === task) {
+        this.cleanupTask = undefined;
+        this.cleanupService = undefined;
+      }
     }
   }
 

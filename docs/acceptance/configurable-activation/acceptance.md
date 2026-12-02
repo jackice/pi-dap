@@ -49,6 +49,13 @@
 - 跨 runner 清理登记、1 MiB 配置读取硬化（计划内明确遗留，未在本次宣称完成）。
 - macOS Go/Rust PID attach：环境不支持，相关代码未改动。
 
+## 第二轮复核
+
+- SpecRecheck：第一轮 7 条全部 FIXED；发现 starting 窗口孤儿回归，已用 `whenIdle()` 修复。
+- QualityRecheck：无 Blocker/High；B1、H1–H3、M1/M2/M3/M5/L1 FIXED；并发 cleanup 与 idle timer 已补。
+- 最终状态：无已知 Blocker/High；L2 专项竞态测试与 D24 仍为 PARTIAL/NOT_RUN。
+
 ## 结论
 
-在上述证据范围内，功能与安全契约通过；由于独立评审尚未返回，**不宣称最终发布验收完成**。
+在上述证据范围内，功能与安全契约通过；独立评审无未关闭 Blocker/High。D24、跨 runner 清理登记、1 MiB 硬化与 macOS attach 环境限制未宣称完成。
+

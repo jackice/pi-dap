@@ -561,6 +561,7 @@ export class DebugService {
   async dispose(reason: string): Promise<void> {
     this.stopIdleTimer();
     await this.whenIdle();
+    this.stopIdleTimer();
     const active = this.active;
     if (active === undefined) return;
     this.active = undefined;
@@ -580,6 +581,18 @@ export class DebugService {
   residueDiagnostic(): string | undefined {
     if (this.residueValue === undefined) return undefined;
     return `pi-dap cleanup_failed: ${this.residueValue.result.residual.join("; ")}`;
+  }
+
+  /** 清理过程中抛错时登记为 residue，阻止不安全的重新启动。 */
+  recordCleanupFailure(message: string): void {
+    const active = this.active;
+    this.residueValue = {
+      sessionId: active?.session.sessionId ?? "unknown",
+      adapter: active?.adapter.id ?? "unknown",
+      state: "cleanup_failed",
+      result: { session: "released", adapter: "failed", target: "unknown", residual: [message] },
+    };
+    this.residueSession = active?.session;
   }
 
   /** 等待当前 launch/attach 结束，供撤销/关闭在清理前收敛迟到 install。 */

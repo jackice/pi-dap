@@ -1,6 +1,6 @@
-# 独立规格审阅（第一轮）
+# 独立规格审阅
 
-日期：2026-12-02 ｜ 审阅者：OMP `reviewer` / SpecReview ｜ 结论：**FAIL（已修复，待重审）**
+日期：2026-12-02 ｜ 审阅者：OMP `reviewer` / SpecReview ｜ 第一轮结论：FAIL（已修复）；第二轮：7 条 FIXED，新增 starting 窗口 HIGH 已修复
 
 ## 发现与处理
 
@@ -20,4 +20,4 @@ LSP 严格布尔、项目否决、SDK/flag 兼容、Plan Mode/trust/残留检查
 
 ## 重审
 
-见 `acceptance.md` 的最终审阅状态与后续 commit。
+SpecRecheck：7 条全部 FIXED；发现 starting 窗口孤儿回归，已用 `whenIdle()` 修复。最终状态见 `acceptance.md`。

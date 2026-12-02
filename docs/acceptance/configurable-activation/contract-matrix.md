@@ -60,7 +60,7 @@ runner 覆盖：host-first、dap-first、`enabled=false/missing`、无宿主、r
 | D18 evaluate 授权 | PASS | 既有单测 |
 | D19 确认弹窗期间撤销 | PASS | generation/scope 校验 |
 | D20 启动中 off/revoke/tree/compact | PASS | 既有 cleanup + e2e lifecycle |
-| D21 dispose 失败/残留 | PASS | bridge 保留 residue service、阻止新 service；`/dap off` 走 `terminate` 重试；`service-retry` 覆盖 terminate 重试 |
+| D21 dispose 失败/残留 | PASS | bridge 保留 residue service、阻止新 service；`/dap off` 走 `terminate` 重试；`whenIdle()` 等待在途启动；`service-retry` 覆盖 terminate 重试 |
 | D22 项目 `.pi/dap.json` | PASS | 代码路径仅读 agentDir |
 | D23 DAP 零 setActiveTools | PASS | 代码路径；真实宿主 TUI |
 | D24 子代理 restricted | NOT_RUN | 需要 pi-subagents fixture 环境，本次未执行 |
