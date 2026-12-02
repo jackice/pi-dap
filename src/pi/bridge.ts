@@ -523,6 +523,8 @@ class Bridge {
     this.cleanupTask = task;
     try {
       await task;
+    } catch {
+      // 保留 service 供 `/dap off` 重试；不把清理异常泄漏为未处理 rejection。
     } finally {
       if (this.cleanupTask === task) this.cleanupTask = undefined;
     }

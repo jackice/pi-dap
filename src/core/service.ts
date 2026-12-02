@@ -65,6 +65,7 @@ export class DebugService {
   private active: ActiveSession | undefined;
   private cleaning: Promise<void> | undefined;
   private starting = false;
+  private startTask: Promise<unknown> | undefined;
   private residueValue: Residue | undefined;
   private residueSession: DebugSession | undefined;
   private generationValue: number;
@@ -91,10 +92,13 @@ export class DebugService {
     const blocked = this.startBlocked();
     if (blocked !== undefined) return blocked;
     this.starting = true;
+    const task = this.launchInternal(input);
+    this.startTask = task;
     try {
-      return await this.launchInternal(input);
+      return await task;
     } finally {
       this.starting = false;
+      if (this.startTask === task) this.startTask = undefined;
     }
   }
 
@@ -245,10 +249,13 @@ export class DebugService {
     const blocked = this.startBlocked();
     if (blocked !== undefined) return blocked;
     this.starting = true;
+    const task = this.attachInternal(input, approval);
+    this.startTask = task;
     try {
-      return await this.attachInternal(input, approval);
+      return await task;
     } finally {
       this.starting = false;
+      if (this.startTask === task) this.startTask = undefined;
     }
   }
 
@@ -553,6 +560,7 @@ export class DebugService {
 
   async dispose(reason: string): Promise<void> {
     this.stopIdleTimer();
+    await this.whenIdle();
     const active = this.active;
     if (active === undefined) return;
     this.active = undefined;
@@ -572,6 +580,12 @@ export class DebugService {
   residueDiagnostic(): string | undefined {
     if (this.residueValue === undefined) return undefined;
     return `pi-dap cleanup_failed: ${this.residueValue.result.residual.join("; ")}`;
+  }
+
+  /** 等待当前 launch/attach 结束，供撤销/关闭在清理前收敛迟到 install。 */
+  async whenIdle(): Promise<void> {
+    const task = this.startTask;
+    if (task !== undefined) await task.catch(() => undefined);
   }
 
   // ------------------------------------------------------------------ helpers

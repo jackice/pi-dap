@@ -74,3 +74,4 @@ Out of scope：原 LSP/DAP 协议实现、适配器解析、真实工具链内�
 - bridge 增加 cleanup barrier：teardown 保留 service 直到清理完成，residue 阻止新 service；`/dap off` 对 residue 走 `terminate` 重试。
 - 新宿主接受旧 DAP 缺省 serial 的 reply，仅拒绝出现但不匹配的 serial。
 - 验收 runner/perf 每次删除 capture 并断言 `call===0`/30 样本；新增真实旧宿主 fixture 与新宿主+旧 DAP 交叉用例。
+- 二次复核发现的 starting 窗口：`DebugService.dispose()` 先 `whenIdle()` 等待在途 launch/attach 完成再清理，避免迟到 install 成为孤儿；scope 恢复测试改用单可变 scope 宿主以具备判别力。

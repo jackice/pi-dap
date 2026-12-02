@@ -186,6 +186,41 @@ function emitSerial(bus: EventBus, scopeId: string, serial: number, eligible = t
   return replies;
 }
 
+function rotatingHost(bus: EventBus, serial: number): { emit(scopeId: string): void; changed: string[] } {
+  let currentScope = "";
+  const changed: string[] = [];
+  bus.on("pi-dap:policy:v1:reconcile", (data) => {
+    if (typeof data !== "object" || data === null) return;
+    const record = data as Record<string, unknown>;
+    if (record.sessionSerial !== serial || typeof record.scopeId !== "string") return;
+    currentScope = record.scopeId;
+    (record.reply as (value: unknown) => void)({ scopeId: record.scopeId, enabled: false });
+  });
+  bus.on("pi-dap:policy:v1:check", (data) => {
+    if (typeof data !== "object" || data === null) return;
+    const record = data as Record<string, unknown>;
+    if (record.scopeId !== currentScope) return;
+    (record.reply as (value: unknown) => void)({ scopeId: currentScope, eligible: true });
+  });
+  bus.on("pi-dap:policy:v1:changed", (data) => {
+    if (typeof data !== "object" || data === null) return;
+    const record = data as Record<string, unknown>;
+    if (record.scopeId === currentScope) changed.push(currentScope);
+  });
+  return {
+    emit(scopeId) {
+      currentScope = scopeId;
+      bus.emit("pi-dap:policy:v1:reconcile", {
+        scopeId,
+        eligible: true,
+        sessionSerial: serial,
+        reply: () => undefined,
+      });
+    },
+    changed,
+  };
+}
+
 describe("Pi bridge", () => {
   it("registers an inactive tool with a hidden declaration", async () => {
     const { tool } = await harness();
@@ -411,16 +446,16 @@ describe("Pi bridge", () => {
   it("binds a rotated scope while suppressed so an explicit on can recover", async () => {
     const { pi, tool, root } = await harness({ enabled: true }, false);
     const ctx = context(root);
-    serialHost(pi.events, "scope-1", 1);
-    emitSerial(pi.events, "scope-1", 1);
+    const host = rotatingHost(pi.events, 1);
+    host.emit("scope-1");
     await pi.fire("session_start", { type: "session_start", reason: "new" }, ctx);
     expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
     await pi.commands.get("dap")!("off", ctx);
     expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
-    serialHost(pi.events, "scope-2", 1);
-    emitSerial(pi.events, "scope-2", 1);
+    host.emit("scope-2");
     await pi.commands.get("dap")!("on", ctx);
     expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+    expect(host.changed.at(-1)).toBe("scope-2");
   });
 
   it("enables from user config when the host reconciles first and a new session needs it", async () => {

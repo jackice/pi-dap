@@ -24,7 +24,7 @@
 | serializer | `provider/serializer-*.jsonl` |
 | 性能 | `perf.json` |
 | 回滚 | `rollback.md` |
-| 评审 | `review-spec.md`、`review-quality.md`（待补） |
+| 评审 | `review-spec.md`、`review-quality.md` |
 
 ## Definition of Done 对照
 
@@ -40,7 +40,7 @@
 | 五类真实语言工具链 | PASS（LSP 5 语言；DAP 16 e2e，2 skip 为 macOS attach 环境限制） |
 | 性能/Token 门禁 | PASS（启动、RSS、0 子进程、schema 字节已披露） |
 | typecheck/lint/test/build/pack/真实安装/回滚 | PASS |
-| 独立 spec/quality reviewer 关闭阻断与 high | **待补** |
+| 独立 spec/quality reviewer 关闭阻断与 high | **第一轮已完成并修复；第二轮回执中** |
 | 无新增运行时依赖、无不相关重构 | PASS |
 
 ## 未关闭项
