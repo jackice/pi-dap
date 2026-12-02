@@ -232,6 +232,20 @@ describe("Pi bridge", () => {
     expect(denied.isError).toBe(true);
   });
 
+  it("applies duplicate host reconciles idempotently", async () => {
+    const { pi, tool, root, commands } = await harness();
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await commands.get("dap")!("on", ctx);
+    expect(tool.prepareLoadout?.({} as never)).toBeUndefined();
+    reconcile(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const status = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
+    expect(status.isError).toBeUndefined();
+  });
+
   it("revokes and cleans up on compaction/tree, then requires a new host scope", async () => {
     const { pi, tool, root, commands } = await harness({
       adapters: { python: { command: [process.execPath, fixturePath] } },
