@@ -1,6 +1,6 @@
 {
   "name": "@jackice/pi-dap",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Runtime debugging for Pi via the Debug Adapter Protocol.",
   "type": "module",
   "license": "MIT",
