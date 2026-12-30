@@ -504,8 +504,8 @@ export class DebugSession {
     const stopArrived = this.stopSeqFor(selection.targetId) > stopBaseline && this.isTargetStopped(selection.targetId);
     if (action === "continue") {
       if (stopArrived) return this.controlOutcome();
-      this.transition("running");
-      return ok("running", { threads: this.threadList() });
+      this.markTargetRunning(selection.targetId, false);
+      return ok(this.stateValue, { threads: this.threadList() });
     }
     if (stopArrived) return this.controlOutcome();
     this.markTargetRunning(selection.targetId);
@@ -1243,7 +1243,7 @@ export class DebugSession {
         this.stopThreadId = undefined;
         this.location = undefined;
         this.markThreadsRunning();
-        if (this.stateValue !== "terminating" && this.stateValue !== "terminated") this.transition("running");
+        this.refreshAggregateState();
         this.events.emit("continued");
         return;
       case "thread": {
@@ -1330,9 +1330,8 @@ export class DebugSession {
       delete target.stopReason;
       delete target.stopThreadId;
       this.handles.invalidate();
-      if (![...this.children.values()].some((child) => child.state === "stopped") && this.stateValue !== "terminating" && this.stateValue !== "terminated") {
-        this.transition("running");
-      }
+      this.markThreadsRunning(targetId);
+      this.refreshAggregateState();
       this.events.emit("continued");
       return;
     }
@@ -1369,6 +1368,7 @@ export class DebugSession {
       this.targetStopped.delete(targetId);
       this.handles.invalidate();
       target.client.dispose();
+      this.refreshAggregateState();
       return;
     }
     if (name === "invalidated") this.handles.invalidate();
@@ -1396,8 +1396,11 @@ export class DebugSession {
     const target = this.children.get(targetId);
     if (target === undefined) return;
     this.children.delete(targetId);
+    this.stoppedSeq.delete(targetId);
+    this.targetStopped.delete(targetId);
     this.handles.invalidate();
     target.client.dispose();
+    this.refreshAggregateState();
   }
 
   private async refreshTopLocation(): Promise<void> {
@@ -1477,9 +1480,20 @@ export class DebugSession {
     }
   }
 
-  private markThreadsRunning(): void {
-    this.threadCache = [];
-    for (const [id, thread] of this.threads) this.threads.set(id, { ...thread, stopped: "running" });
+  private markThreadsRunning(targetId?: string): void {
+    if (targetId === undefined) {
+      for (const [id, thread] of this.threads) this.threads.set(id, { ...thread, stopped: "running" });
+    } else {
+      const target = this.children.get(targetId);
+      if (target !== undefined) {
+        for (const [id, thread] of target.threads) target.threads.set(id, { ...thread, stopped: "running" });
+      }
+    }
+    this.threadCache = this.threadCache.map((thread) => {
+      const mapping = this.threadDirectory.get(thread.id);
+      if ((mapping?.targetId ?? undefined) !== targetId) return thread;
+      return { ...thread, stopped: "running" };
+    });
   }
 
   private selectThread(
@@ -1557,11 +1571,27 @@ export class DebugSession {
     this.targetStopped.set(key, true);
   }
 
-  private markTargetRunning(targetId?: string): void {
+  private refreshAggregateState(): void {
+    if (
+      this.stateValue === "terminating" ||
+      this.stateValue === "terminated" ||
+      this.stateValue === "failed" ||
+      this.stateValue === "cleanup_failed"
+    ) {
+      return;
+    }
+    const rootStopped = this.targetStopped.get("") === true;
+    const childStopped = [...this.children.values()].some(
+      (child) => child.state === "stopped" || this.targetStopped.get(child.id) === true,
+    );
+    this.transition(rootStopped || childStopped ? "stopped" : "running");
+  }
+
+  private markTargetRunning(targetId?: string, syncThreads = true): void {
     if (targetId === undefined) {
       this.targetStopped.set("", false);
-      if (this.stateValue !== "terminating" && this.stateValue !== "terminated") this.transition("running");
-      this.markThreadsRunning();
+      if (syncThreads) this.markThreadsRunning();
+      this.refreshAggregateState();
       return;
     }
     const target = this.children.get(targetId);
@@ -1571,13 +1601,8 @@ export class DebugSession {
       delete target.stopThreadId;
     }
     this.targetStopped.set(targetId, false);
-    if (
-      ![...this.children.values()].some((child) => child.state === "stopped") &&
-      this.stateValue !== "terminating" &&
-      this.stateValue !== "terminated"
-    ) {
-      this.transition("running");
-    }
+    if (syncThreads) this.markThreadsRunning(targetId);
+    this.refreshAggregateState();
   }
 
   private removeThread(threadId: number, targetId?: string): void {

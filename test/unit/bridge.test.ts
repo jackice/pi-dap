@@ -385,6 +385,50 @@ describe("Pi bridge", () => {
     expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
   });
 
+  it("requires UI confirmation before acknowledging an external detach", async () => {
+    let service: DebugService | undefined;
+    const acknowledgements: boolean[] = [];
+    const { pi, tool, root, commands } = await harness(undefined, true, (options) => {
+      const real = new DebugService(options);
+      const original = real.terminate.bind(real);
+      real.terminate = async (acknowledgeDetach = false) => {
+        acknowledgements.push(acknowledgeDetach);
+        return original(acknowledgeDetach);
+      };
+      service = real;
+      return real;
+    });
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await commands.get("dap")!("on", ctx);
+    let confirmations = 0;
+    ctx.ui.confirm = async () => {
+      confirmations += 1;
+      return true;
+    };
+    const approved = await tool.execute("id", { action: "terminate", acknowledge_detach: true }, undefined, undefined, ctx);
+    expect(approved.isError).toBeUndefined();
+    expect(confirmations).toBe(1);
+    expect(acknowledgements).toEqual([true]);
+    expect(service).toBeDefined();
+
+    ctx.ui.confirm = async () => {
+      confirmations += 1;
+      return false;
+    };
+    const declined = await tool.execute("id", { action: "terminate", acknowledge_detach: true }, undefined, undefined, ctx);
+    expect(declined.isError).toBe(true);
+    expect(confirmations).toBe(2);
+    expect(acknowledgements).toEqual([true]);
+
+    ctx.hasUI = false;
+    const headless = await tool.execute("id", { action: "terminate", acknowledge_detach: true }, undefined, undefined, ctx);
+    expect(headless.isError).toBe(true);
+    expect(confirmations).toBe(2);
+    expect(acknowledgements).toEqual([true]);
+  });
+
   it("requires confirmation for evaluate and honors revocation", async () => {
     const { pi, tool, root, commands } = await harness({
       adapters: { python: { command: [process.execPath, fixturePath] } },

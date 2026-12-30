@@ -3,6 +3,40 @@ import type { Readable, Writable } from "node:stream";
 const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 const MAX_BUFFER_BYTES = MAX_HEADER_BYTES + MAX_FRAME_BYTES;
+const HEADER_TERMINATOR = Buffer.from("\r\n\r\n", "ascii");
+const CONTENT_LENGTH = /^Content-Length:\s*(\d+)\s*$/i;
+const OTHER_HEADER = /^[A-Za-z0-9-]+:\s*[^\r\n]*$/;
+
+interface ParsedLspHeader {
+  length: number;
+  consumed: number;
+}
+
+function parseLspHeader(buffer: Buffer): ParsedLspHeader | "incomplete" {
+  const end = buffer.indexOf(HEADER_TERMINATOR);
+  if (end === -1) {
+    if (buffer.length > MAX_HEADER_BYTES) throw new Error("LSP header exceeds limit");
+    return "incomplete";
+  }
+  if (end > MAX_HEADER_BYTES) throw new Error("LSP header exceeds limit");
+  const text = buffer.subarray(0, end).toString("ascii");
+  let length: number | undefined;
+  for (const line of text.split("\r\n")) {
+    if (line.length === 0) continue;
+    const match = CONTENT_LENGTH.exec(line);
+    if (match === null) {
+      if (!OTHER_HEADER.test(line)) throw new Error("LSP invalid header line");
+      continue;
+    }
+    if (length !== undefined) throw new Error("LSP duplicate Content-Length");
+    const value = Number(match[1]);
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error("LSP invalid Content-Length");
+    if (value > MAX_FRAME_BYTES) throw new Error("LSP frame exceeds limit");
+    length = value;
+  }
+  if (length === undefined) throw new Error("LSP header missing Content-Length");
+  return { length, consumed: end + HEADER_TERMINATOR.length };
+}
 
 export interface LspMessage {
   jsonrpc: "2.0";
@@ -46,7 +80,9 @@ function isLspMessage(value: unknown): value is LspMessage {
   }
   if (record.method === undefined) {
     if (record.id === undefined) return false;
-    if (!("result" in record) && record.error === undefined) return false;
+    const hasResult = "result" in record;
+    const hasError = record.error !== undefined;
+    if (hasResult === hasError) return false;
   }
   return true;
 }
@@ -138,39 +174,26 @@ export class LspClient {
     if (this.closed) return;
     const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
     this.buffer = this.buffer.length === 0 ? bytes : Buffer.concat([this.buffer, bytes]);
-    if (this.buffer.length > MAX_BUFFER_BYTES) {
-      this.fail(new Error("LSP buffer exceeds limit"));
-      return;
-    }
     for (;;) {
       if (this.closed) return;
-      const end = this.buffer.indexOf("\r\n\r\n");
-      if (end === -1) {
-        if (this.buffer.length > MAX_HEADER_BYTES) this.fail(new Error("LSP header exceeds limit"));
+      let header: ParsedLspHeader | "incomplete";
+      try {
+        header = parseLspHeader(this.buffer);
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)));
         return;
       }
-      if (end > MAX_HEADER_BYTES) {
-        this.fail(new Error("LSP header exceeds limit"));
-        return;
-      }
-      const header = this.buffer.subarray(0, end).toString("ascii");
-      const match = /Content-Length:\s*(\d+)/i.exec(header);
-      if (match === null) {
-        this.fail(new Error("LSP header missing Content-Length"));
-        return;
-      }
-      const length = Number(match[1]);
-      if (!Number.isSafeInteger(length) || length < 0 || length > MAX_FRAME_BYTES) {
-        this.fail(new Error("LSP frame exceeds limit"));
-        return;
-      }
-      const start = end + 4;
-      if (this.buffer.length < start + length) {
+      if (header === "incomplete") {
         if (this.buffer.length > MAX_BUFFER_BYTES) this.fail(new Error("LSP buffer exceeds limit"));
         return;
       }
-      const body = this.buffer.subarray(start, start + length).toString("utf8");
-      this.buffer = this.buffer.subarray(start + length);
+      const frameEnd = header.consumed + header.length;
+      if (this.buffer.length < frameEnd) {
+        if (this.buffer.length > MAX_BUFFER_BYTES) this.fail(new Error("LSP buffer exceeds limit"));
+        return;
+      }
+      const body = this.buffer.subarray(header.consumed, frameEnd).toString("utf8");
+      this.buffer = this.buffer.subarray(frameEnd);
       let parsed: unknown;
       try {
         parsed = JSON.parse(body);
@@ -193,7 +216,8 @@ export class LspClient {
 
   private dispatch(message: LspMessage): void {
     if (message.id !== undefined && message.method === undefined) {
-      const id = typeof message.id === "number" ? message.id : Number(message.id);
+      if (typeof message.id !== "number") return;
+      const id = message.id;
       const entry = this.pending.get(id);
       if (entry === undefined) return;
       this.pending.delete(id);

@@ -418,6 +418,19 @@ class Bridge {
     const service = this.service;
     if (service === undefined || this.root !== root) return denied("debug session is bound to a different workspace");
 
+    if (input.action === "terminate" && input.acknowledge_detach === true) {
+      if (!ctx.hasUI) {
+        return denied("external detach acknowledgement requires user confirmation in a UI session");
+      }
+      const approved = await ctx.ui.confirm(
+        "Confirm external detach",
+        "Only acknowledge if you have manually verified the external debug target. pi-dap will not terminate the external target.",
+      );
+      if (!approved) return denied("external detach acknowledgement was not confirmed by the user");
+      if (isAborted(signal)) return denied("operation cancelled");
+      if (!this.confirmationStillValid(service, ctx, scopeId, root)) return denied("此调试操作需要用户授权");
+    }
+
     try {
       onUpdate?.({
         content: [{ type: "text", text: `debug ${input.action} in progress` }],

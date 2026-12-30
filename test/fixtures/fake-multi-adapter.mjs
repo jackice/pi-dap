@@ -147,7 +147,7 @@ function handle(request, write, role) {
         return;
       }
       event(write, "initialized", {});
-      if (role === "parent" && mode === "step-isolation") {
+      if (role === "parent" && (mode === "step-isolation" || mode.startsWith("aggregation"))) {
         setTimeout(() => event(write, "stopped", { reason: "entry", threadId: 1, allThreadsStopped: true }), 20);
       }
       if (isWorker) {
@@ -192,7 +192,7 @@ function handle(request, write, role) {
           }, 20);
           return;
         }
-        if (mode === "step-isolation") {
+        if (mode === "step-isolation" || mode.startsWith("aggregation")) {
           setTimeout(() => sendStartDebugging("parent-1", "parent"), 20);
           setTimeout(() => sendStartDebugging("worker-1", "worker"), 120);
           return;
@@ -248,6 +248,13 @@ function handle(request, write, role) {
       }
       return;
     case "continue":
+      response(write, request, {});
+      if (mode === "aggregation-child-exit" && role === "parent") {
+        setTimeout(() => {
+          if (childWrite !== undefined) event(childWrite, "exited", { exitCode: 0 });
+        }, 50);
+      }
+      return;
     case "stepIn":
     case "stepOut":
     case "pause":

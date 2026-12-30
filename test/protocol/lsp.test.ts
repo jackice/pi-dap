@@ -39,6 +39,79 @@ describe("LspClient", () => {
     }
   });
 
+  it("rejects duplicate Content-Length headers", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const client = new LspClient(input, output);
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} });
+    const pending = client.request("initialize", {});
+    input.write(
+      Buffer.concat([
+        Buffer.from(
+          `Content-Length: ${Buffer.byteLength(body)}\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n`,
+          "ascii",
+        ),
+        Buffer.from(body, "utf8"),
+      ]),
+    );
+    await expect(pending).rejects.toThrow("duplicate Content-Length");
+    expect(input.listenerCount("data")).toBe(0);
+  });
+
+  it("rejects responses that contain both result and error", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const client = new LspClient(input, output);
+    const pending = client.request("initialize", {});
+    input.write(frame({ jsonrpc: "2.0", id: 1, result: null, error: { code: 1, message: "bad" } }));
+    await expect(pending).rejects.toThrow("invalid LSP JSON-RPC message");
+    expect(input.listenerCount("data")).toBe(0);
+  });
+
+  it("matches response ids by type instead of converting strings to numbers", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const client = new LspClient(input, output);
+    const pending = client.request("initialize", {});
+    let settled = false;
+    void pending.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    input.write(frame({ jsonrpc: "2.0", id: "1", result: "wrong" }));
+    await tick();
+    await tick();
+    expect(settled).toBe(false);
+    input.write(frame({ jsonrpc: "2.0", id: 1, result: "right" }));
+    await expect(pending).resolves.toBe("right");
+    client.dispose();
+  });
+
+  it("parses coalesced large valid frames before enforcing the buffer limit", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const client = new LspClient(input, output);
+    let notifications = 0;
+    client.onNotification("language/status", () => {
+      notifications += 1;
+    });
+    const pending = client.request("initialize", {});
+    const large = "x".repeat(4_500_000);
+    input.write(
+      Buffer.concat([
+        frame({ jsonrpc: "2.0", id: 1, result: large }),
+        frame({ jsonrpc: "2.0", method: "language/status", params: { text: large } }),
+      ]),
+    );
+    await expect(pending).resolves.toBe(large);
+    expect(notifications).toBe(1);
+    client.dispose();
+  }, 10_000);
+
   it("rejects pending requests on invalid field types and disconnect", async () => {
     const input = new PassThrough();
     const output = new PassThrough();

@@ -113,6 +113,22 @@ async function waitUntil(predicate: () => boolean | Promise<boolean>, timeoutMs:
   }
 }
 
+async function waitForStoppedTargets(session: DebugSession): Promise<{ rootId: number; childId: number }> {
+  let ids: { rootId: number; childId: number } | undefined;
+  await waitUntil(async () => {
+    const threads = await session.getThreads();
+    const root = threads.data?.find((thread) => thread.name === "parent");
+    const child = threads.data?.find((thread) => thread.name.includes("worker"));
+    if (root?.stopped === "stopped" && child?.stopped === "stopped" && childState(session).children.size === 1) {
+      ids = { rootId: root.id, childId: child.id };
+      return true;
+    }
+    return false;
+  }, 5_000);
+  if (ids === undefined) throw new Error("stopped targets were not observed");
+  return ids;
+}
+
 describe("child target lifecycle", () => {
   it("caps concurrent startDebugging requests including pending children", async () => {
     const unhandled: unknown[] = [];
@@ -242,6 +258,62 @@ describe("child target lifecycle", () => {
       expect(Date.now() - startedAt).toBeGreaterThanOrEqual(150);
       expect(result.state).toBe("stopped");
       expect(session.state).toBe("stopped");
+      const cleanup = await session.requestCleanup("test");
+      expect(cleanup.residual).toEqual([]);
+    } finally {
+      await settleCleaned(session);
+    }
+  }, 30_000);
+
+  it("keeps the session stopped when only the child continues", async () => {
+    const session = await createModeSession("aggregation");
+    try {
+      await launchRoot(session);
+      const { rootId, childId } = await waitForStoppedTargets(session);
+      const childResult = await session.resume("continue", childId);
+      expect(childResult.status, JSON.stringify(childResult)).toBe("ok");
+      expect(childResult.state).toBe("stopped");
+      expect(session.state).toBe("stopped");
+      const rootResult = await session.resume("continue", rootId);
+      expect(rootResult.status, JSON.stringify(rootResult)).toBe("ok");
+      expect(rootResult.state).toBe("running");
+      expect(session.state).toBe("running");
+      const cleanup = await session.requestCleanup("test");
+      expect(cleanup.residual).toEqual([]);
+    } finally {
+      await settleCleaned(session);
+    }
+  }, 30_000);
+
+  it("keeps the session stopped when only the root continues", async () => {
+    const session = await createModeSession("aggregation-root-first");
+    try {
+      await launchRoot(session);
+      const { rootId, childId } = await waitForStoppedTargets(session);
+      const rootResult = await session.resume("continue", rootId);
+      expect(rootResult.status, JSON.stringify(rootResult)).toBe("ok");
+      expect(rootResult.state).toBe("stopped");
+      expect(session.state).toBe("stopped");
+      const childResult = await session.resume("continue", childId);
+      expect(childResult.status, JSON.stringify(childResult)).toBe("ok");
+      expect(childResult.state).toBe("running");
+      expect(session.state).toBe("running");
+      const cleanup = await session.requestCleanup("test");
+      expect(cleanup.residual).toEqual([]);
+    } finally {
+      await settleCleaned(session);
+    }
+  }, 30_000);
+
+  it("recomputes session state when a stopped child exits", async () => {
+    const session = await createModeSession("aggregation-child-exit");
+    try {
+      await launchRoot(session);
+      const { rootId } = await waitForStoppedTargets(session);
+      const rootResult = await session.resume("continue", rootId);
+      expect(rootResult.state, JSON.stringify(rootResult)).toBe("stopped");
+      await waitUntil(() => childState(session).children.size === 0, 3_000);
+      expect(session.state).toBe("running");
       const cleanup = await session.requestCleanup("test");
       expect(cleanup.residual).toEqual([]);
     } finally {
