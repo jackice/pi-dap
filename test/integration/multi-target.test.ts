@@ -274,10 +274,16 @@ describe("child target lifecycle", () => {
       expect(childResult.status, JSON.stringify(childResult)).toBe("ok");
       expect(childResult.state).toBe("stopped");
       expect(session.state).toBe("stopped");
+      const afterChild = await session.getThreads();
+      expect(afterChild.data?.find((thread) => thread.id === rootId)?.stopped).toBe("stopped");
+      expect(afterChild.data?.find((thread) => thread.id === childId)?.stopped).toBe("running");
       const rootResult = await session.resume("continue", rootId);
       expect(rootResult.status, JSON.stringify(rootResult)).toBe("ok");
       expect(rootResult.state).toBe("running");
       expect(session.state).toBe("running");
+      const afterRoot = await session.getThreads();
+      expect(afterRoot.data?.find((thread) => thread.id === rootId)?.stopped).toBe("running");
+      expect(afterRoot.data?.find((thread) => thread.id === childId)?.stopped).toBe("running");
       const cleanup = await session.requestCleanup("test");
       expect(cleanup.residual).toEqual([]);
     } finally {
@@ -294,10 +300,16 @@ describe("child target lifecycle", () => {
       expect(rootResult.status, JSON.stringify(rootResult)).toBe("ok");
       expect(rootResult.state).toBe("stopped");
       expect(session.state).toBe("stopped");
+      const afterRoot = await session.getThreads();
+      expect(afterRoot.data?.find((thread) => thread.id === rootId)?.stopped).toBe("running");
+      expect(afterRoot.data?.find((thread) => thread.id === childId)?.stopped).toBe("stopped");
       const childResult = await session.resume("continue", childId);
       expect(childResult.status, JSON.stringify(childResult)).toBe("ok");
       expect(childResult.state).toBe("running");
       expect(session.state).toBe("running");
+      const afterChild = await session.getThreads();
+      expect(afterChild.data?.find((thread) => thread.id === rootId)?.stopped).toBe("running");
+      expect(afterChild.data?.find((thread) => thread.id === childId)?.stopped).toBe("running");
       const cleanup = await session.requestCleanup("test");
       expect(cleanup.residual).toEqual([]);
     } finally {

@@ -91,6 +91,13 @@ export class DebugService {
     return this.residueValue;
   }
 
+  get pendingExternalDetach(): { sessionId: string; adapter: string } | undefined {
+    const residue = this.residueValue;
+    if (residue === undefined || this.residueSession?.externalTarget !== true) return undefined;
+    if (residue.result.adapter !== "released" || residue.result.target !== "unknown") return undefined;
+    return { sessionId: residue.sessionId, adapter: residue.adapter };
+  }
+
   get session(): DebugSession | undefined {
     return this.active?.session;
   }

@@ -385,7 +385,7 @@ describe("Pi bridge", () => {
     expect(tool.prepareLoadout?.({} as never)).toEqual({ hiddenDeclarations: ["debug"] });
   });
 
-  it("requires UI confirmation before acknowledging an external detach", async () => {
+  it("requires UI confirmation bound to a pending external detach residue", async () => {
     let service: DebugService | undefined;
     const acknowledgements: boolean[] = [];
     const { pi, tool, root, commands } = await harness(undefined, true, (options) => {
@@ -398,6 +398,28 @@ describe("Pi bridge", () => {
       service = real;
       return real;
     });
+    const setExternalResidue = (sessionId: string): void => {
+      if (service === undefined) throw new Error("service not created");
+      const internal = service as unknown as { residueValue?: unknown; residueSession?: unknown };
+      internal.residueValue = {
+        sessionId,
+        adapter: "python",
+        state: "cleanup_failed",
+        result: {
+          session: "released",
+          adapter: "released",
+          target: "unknown",
+          residual: ["external target disconnect failed: refused"],
+        },
+      };
+      internal.residueSession = {
+        sessionId,
+        externalTarget: true,
+        descriptor: { id: "python" },
+        state: "cleanup_failed",
+        dispose: () => undefined,
+      } as unknown as DebugSession;
+    };
     host(pi.events, "scope-1");
     reconcile(pi.events, "scope-1");
     const ctx = context(root);
@@ -407,12 +429,20 @@ describe("Pi bridge", () => {
       confirmations += 1;
       return true;
     };
+    const noGate = await tool.execute("id", { action: "terminate", acknowledge_detach: true }, undefined, undefined, ctx);
+    expect(noGate.isError).toBe(true);
+    expect(confirmations).toBe(0);
+    expect(acknowledgements).toEqual([]);
+    expect(service).toBeDefined();
+
+    setExternalResidue("external-1");
     const approved = await tool.execute("id", { action: "terminate", acknowledge_detach: true }, undefined, undefined, ctx);
     expect(approved.isError).toBeUndefined();
     expect(confirmations).toBe(1);
     expect(acknowledgements).toEqual([true]);
-    expect(service).toBeDefined();
+    expect(service?.residueDiagnostic()).toBeUndefined();
 
+    setExternalResidue("external-2");
     ctx.ui.confirm = async () => {
       confirmations += 1;
       return false;
@@ -421,12 +451,26 @@ describe("Pi bridge", () => {
     expect(declined.isError).toBe(true);
     expect(confirmations).toBe(2);
     expect(acknowledgements).toEqual([true]);
+    expect(service?.residueDiagnostic()).toContain("disconnect failed");
 
     ctx.hasUI = false;
     const headless = await tool.execute("id", { action: "terminate", acknowledge_detach: true }, undefined, undefined, ctx);
     expect(headless.isError).toBe(true);
     expect(confirmations).toBe(2);
     expect(acknowledgements).toEqual([true]);
+
+    ctx.hasUI = true;
+    setExternalResidue("external-3");
+    ctx.ui.confirm = async () => {
+      confirmations += 1;
+      setExternalResidue("external-4");
+      return true;
+    };
+    const raced = await tool.execute("id", { action: "terminate", acknowledge_detach: true }, undefined, undefined, ctx);
+    expect(raced.isError).toBe(true);
+    expect(confirmations).toBe(3);
+    expect(acknowledgements).toEqual([true]);
+    expect(service?.pendingExternalDetach?.sessionId).toBe("external-4");
   });
 
   it("requires confirmation for evaluate and honors revocation", async () => {

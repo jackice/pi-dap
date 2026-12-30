@@ -58,6 +58,25 @@ describe("LspClient", () => {
     expect(input.listenerCount("data")).toBe(0);
   });
 
+  it("rejects malformed Content-Length before a later valid header", async () => {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const client = new LspClient(input, output);
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, result: {} });
+    const pending = client.request("initialize", {});
+    input.write(
+      Buffer.concat([
+        Buffer.from(
+          `Content-Length: invalid\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n`,
+          "ascii",
+        ),
+        Buffer.from(body, "utf8"),
+      ]),
+    );
+    await expect(pending).rejects.toThrow("invalid Content-Length");
+    expect(input.listenerCount("data")).toBe(0);
+  });
+
   it("rejects responses that contain both result and error", async () => {
     const input = new PassThrough();
     const output = new PassThrough();

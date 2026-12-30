@@ -419,6 +419,10 @@ class Bridge {
     if (service === undefined || this.root !== root) return denied("debug session is bound to a different workspace");
 
     if (input.action === "terminate" && input.acknowledge_detach === true) {
+      const pendingDetach = service.pendingExternalDetach;
+      if (pendingDetach === undefined) {
+        return denied("no unconfirmed external detach cleanup gate to acknowledge");
+      }
       if (!ctx.hasUI) {
         return denied("external detach acknowledgement requires user confirmation in a UI session");
       }
@@ -429,6 +433,14 @@ class Bridge {
       if (!approved) return denied("external detach acknowledgement was not confirmed by the user");
       if (isAborted(signal)) return denied("operation cancelled");
       if (!this.confirmationStillValid(service, ctx, scopeId, root)) return denied("此调试操作需要用户授权");
+      const currentDetach = service.pendingExternalDetach;
+      if (
+        currentDetach === undefined ||
+        currentDetach.sessionId !== pendingDetach.sessionId ||
+        currentDetach.adapter !== pendingDetach.adapter
+      ) {
+        return denied("external detach cleanup state changed during confirmation");
+      }
     }
 
     try {

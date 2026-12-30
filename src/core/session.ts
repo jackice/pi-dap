@@ -504,8 +504,8 @@ export class DebugSession {
     const stopArrived = this.stopSeqFor(selection.targetId) > stopBaseline && this.isTargetStopped(selection.targetId);
     if (action === "continue") {
       if (stopArrived) return this.controlOutcome();
-      this.markTargetRunning(selection.targetId, false);
-      return ok(this.stateValue, { threads: this.threadList() });
+      this.markTargetRunning(selection.targetId);
+      return this.controlOutcome();
     }
     if (stopArrived) return this.controlOutcome();
     this.markTargetRunning(selection.targetId);
@@ -592,11 +592,26 @@ export class DebugSession {
     signal?: AbortSignal,
   ): Promise<DebugResult<StackFrameInfo[]>> {
     if (isAborted(signal)) return this.cancelledResult();
-    const selection = this.selectThread(thread, "stopped");
-    if (!selection.ok) return failed(selection.code === "E_THREAD_REQUIRED" ? "partial" : "error", this.stateValue, selection.code, [selection.message]);
     const levels = clamp(limit, 1, MAX_STACK_LIMIT);
     let startFrame = 0;
-    if (cursor !== undefined) {
+    let cursorResolved = false;
+    if (cursor !== undefined && thread !== undefined) {
+      const resolved = this.cursors.resolve(cursor, {
+        owner: this.identity.owner,
+        session: this.identity.id,
+        generation: this.identity.generation,
+        action: "stack_trace",
+        object: `thread:${thread}`,
+        stopEpoch: this.stopEpochValue,
+        referenceRevision: this.handles.referenceRevision,
+      });
+      if (!resolved.ok) return failed("stale", this.stateValue, resolved.code, [resolved.message]);
+      startFrame = resolved.record.offset;
+      cursorResolved = true;
+    }
+    const selection = this.selectThread(thread, "stopped");
+    if (!selection.ok) return failed(selection.code === "E_THREAD_REQUIRED" ? "partial" : "error", this.stateValue, selection.code, [selection.message]);
+    if (cursor !== undefined && !cursorResolved) {
       const resolved = this.cursors.resolve(cursor, {
         owner: this.identity.owner,
         session: this.identity.id,

@@ -255,7 +255,10 @@ describe("DebugSession control and queries", () => {
       await waitUntil(() => session.state === "stopped", 2_000);
       const resumed = await session.resume("continue", 1);
       expect(resumed.status).toBe("ok");
+      expect(resumed.state).toBe("running");
       expect(session.state).toBe("running");
+      const threads = await session.getThreads();
+      expect(threads.data?.[0]?.stopped).toBe("running");
     } finally {
       await cleanup(session);
     }

@@ -4,8 +4,8 @@ const MAX_HEADER_BYTES = 8 * 1024;
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 const MAX_BUFFER_BYTES = MAX_HEADER_BYTES + MAX_FRAME_BYTES;
 const HEADER_TERMINATOR = Buffer.from("\r\n\r\n", "ascii");
-const CONTENT_LENGTH = /^Content-Length:\s*(\d+)\s*$/i;
-const OTHER_HEADER = /^[A-Za-z0-9-]+:\s*[^\r\n]*$/;
+const HEADER_NAME = /^[A-Za-z0-9-]+$/;
+const HEADER_DIGITS = /^\d+$/;
 
 interface ParsedLspHeader {
   length: number;
@@ -23,16 +23,19 @@ function parseLspHeader(buffer: Buffer): ParsedLspHeader | "incomplete" {
   let length: number | undefined;
   for (const line of text.split("\r\n")) {
     if (line.length === 0) continue;
-    const match = CONTENT_LENGTH.exec(line);
-    if (match === null) {
-      if (!OTHER_HEADER.test(line)) throw new Error("LSP invalid header line");
-      continue;
+    const separator = line.indexOf(":");
+    if (separator <= 0) throw new Error("LSP invalid header line");
+    const name = line.slice(0, separator);
+    if (!HEADER_NAME.test(name)) throw new Error("LSP invalid header line");
+    const rawValue = line.slice(separator + 1).trim();
+    if (name.toLowerCase() === "content-length") {
+      if (!HEADER_DIGITS.test(rawValue)) throw new Error("LSP invalid Content-Length");
+      if (length !== undefined) throw new Error("LSP duplicate Content-Length");
+      const value = Number(rawValue);
+      if (!Number.isSafeInteger(value) || value < 0) throw new Error("LSP invalid Content-Length");
+      if (value > MAX_FRAME_BYTES) throw new Error("LSP frame exceeds limit");
+      length = value;
     }
-    if (length !== undefined) throw new Error("LSP duplicate Content-Length");
-    const value = Number(match[1]);
-    if (!Number.isSafeInteger(value) || value < 0) throw new Error("LSP invalid Content-Length");
-    if (value > MAX_FRAME_BYTES) throw new Error("LSP frame exceeds limit");
-    length = value;
   }
   if (length === undefined) throw new Error("LSP header missing Content-Length");
   return { length, consumed: end + HEADER_TERMINATOR.length };
