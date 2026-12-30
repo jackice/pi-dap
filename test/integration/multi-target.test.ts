@@ -11,6 +11,7 @@ const source = "/tmp/child.js";
 interface SessionInternals {
   children: Map<string, unknown>;
   pendingChildren: Map<string, unknown>;
+  rootPromoted: boolean;
 }
 
 function childState(session: DebugSession): SessionInternals {
@@ -185,6 +186,42 @@ describe("child target lifecycle", () => {
       expect(cleanup.residual).toEqual([]);
     } finally {
       process.off("unhandledRejection", onUnhandled);
+      await settleCleaned(session);
+    }
+  }, 30_000);
+
+  it("rolls back a child launch failure without keeping a promoted target", async () => {
+    const session = await createModeSession("child-launch-fail");
+    try {
+      await launchRoot(session);
+      await waitUntil(() => outputText(session).includes("marker:child-launch-fail:parent"), 5_000);
+      await waitUntil(() => childState(session).pendingChildren.size === 0, 3_000);
+      expect(childState(session).rootPromoted).toBe(false);
+      expect(childState(session).children.size).toBe(0);
+      const threads = await session.getThreads();
+      expect(threads.status).toBe("ok");
+      expect(threads.data?.length).toBe(1);
+      expect(threads.data?.[0]?.name).toBe("root");
+      const cleanup = await session.requestCleanup("test");
+      expect(cleanup.residual).toEqual([]);
+    } finally {
+      await settleCleaned(session);
+    }
+  }, 30_000);
+
+  it("does not let one child initialized event wake another child", async () => {
+    const session = await createModeSession("child-init-isolation");
+    try {
+      await launchRoot(session);
+      await waitUntil(
+        () => !childState(session).pendingChildren.has("worker-1") && childState(session).pendingChildren.has("parent-1"),
+        800,
+      );
+      expect(childState(session).children.has("worker-1")).toBe(true);
+      expect(childState(session).pendingChildren.has("parent-1")).toBe(true);
+      const cleanup = await session.requestCleanup("test");
+      expect(cleanup.residual).toEqual([]);
+    } finally {
       await settleCleaned(session);
     }
   }, 30_000);

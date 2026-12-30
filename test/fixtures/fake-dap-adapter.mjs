@@ -189,16 +189,13 @@ const handlers = {
     if (mode !== "no-continued") schedule(() => emit("continued", {}), 5);
   },
   next(request) {
-    respond(request, {});
-    schedule(() => emit("stopped", { reason: "step", threadId: 1 }), 5);
+    respondStep(request);
   },
   stepIn(request) {
-    respond(request, {});
-    schedule(() => emit("stopped", { reason: "step", threadId: 1 }), 5);
+    respondStep(request);
   },
   stepOut(request) {
-    respond(request, {});
-    schedule(() => emit("stopped", { reason: "step", threadId: 1 }), 5);
+    respondStep(request);
   },
   pause(request) {
     respond(request, {});
@@ -214,6 +211,10 @@ const handlers = {
     return "defer";
   },
   disconnect(request) {
+    if (mode === "disconnect-fail") {
+      fail(request, "disconnect refused");
+      return;
+    }
     respond(request, {});
     if (mode !== "stubborn") schedule(() => process.exit(0), 5);
   },
@@ -224,6 +225,16 @@ const handlers = {
     fail(request, "repl is not available in P0");
   },
 };
+
+function respondStep(request) {
+  respond(request, {});
+  if (mode === "slow-step") {
+    schedule(() => emit("output", { category: "stdout", output: "step output\n" }), 5);
+    schedule(() => emit("stopped", { reason: "step", threadId: 1 }), 150);
+    return;
+  }
+  schedule(() => emit("stopped", { reason: "step", threadId: 1 }), 5);
+}
 
 function scheduleFireInitialized() {
   if (mode === "no-initialized") return;

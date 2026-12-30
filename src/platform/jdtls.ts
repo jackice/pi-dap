@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { LspClient } from "../protocol/lsp.js";
+import { isAborted } from "./abort.js";
 import { spawnManaged, terminateProcessGroup, whitelistedEnv, type ManagedProcess } from "./process.js";
 import { readLoopbackListeners } from "./process.js";
 import type { JavaConfig } from "../config.js";
@@ -13,6 +14,7 @@ export interface JdtlsOptions {
   agentDir: string;
   config: JavaConfig;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface JdtlsSession {
@@ -29,6 +31,7 @@ export type JdtlsResult =
 const STARTUP_TIMEOUT_MS = 45_000;
 
 export async function startJdtls(options: JdtlsOptions): Promise<JdtlsResult> {
+  if (isAborted(options.signal)) return { ok: false, code: "E_CANCELLED", message: "JDT LS startup cancelled" };
   const home = options.config.jdtlsHome;
   if (home === undefined || !existsSync(home)) {
     return { ok: false, code: "E_JDTLS", message: "java.jdtlsHome is not configured or does not exist" };
@@ -43,6 +46,7 @@ export async function startJdtls(options: JdtlsOptions): Promise<JdtlsResult> {
   if (!existsSync(configSource)) {
     return { ok: false, code: "E_JDTLS", message: `JDT LS config directory not found: ${configSource}` };
   }
+  if (isAborted(options.signal)) return { ok: false, code: "E_CANCELLED", message: "JDT LS startup cancelled" };
   const java = options.config.javaHome === undefined ? "java" : join(options.config.javaHome, "bin", "java");
   const hash = createHash("sha256").update(options.root).digest("hex").slice(0, 16);
   const dataRoot = options.config.dataDir ?? join(options.agentDir, "java-workspace");
@@ -68,6 +72,7 @@ export async function startJdtls(options: JdtlsOptions): Promise<JdtlsResult> {
     "-data",
     dataDir,
   ];
+  if (isAborted(options.signal)) return { ok: false, code: "E_CANCELLED", message: "JDT LS startup cancelled" };
   let processHandle: ManagedProcess;
   try {
     processHandle = spawnManaged({
@@ -82,41 +87,53 @@ export async function startJdtls(options: JdtlsOptions): Promise<JdtlsResult> {
   const stdin = processHandle.child.stdin;
   const stdout = processHandle.child.stdout;
   if (stdin === null || stdout === null) {
-    await terminateProcessGroup(processHandle);
+    const cleanup = await terminateProcessGroup(processHandle);
+    if (!cleanup.clean) {
+      return { ok: false, code: "E_CLEANUP_FAILED", message: "JDT LS stdio unavailable; process group still alive", process: processHandle };
+    }
+    if (isAborted(options.signal)) return { ok: false, code: "E_CANCELLED", message: "JDT LS startup cancelled", process: processHandle };
     return { ok: false, code: "E_JDTLS", message: "JDT LS stdio unavailable", process: processHandle };
   }
   const lsp = new LspClient(stdout, stdin);
   const rootUri = pathToFileURL(options.root).href;
   const deadline = Date.now() + (options.timeoutMs ?? STARTUP_TIMEOUT_MS);
   try {
-    await lsp.request(
-      "initialize",
-      {
-        processId: process.pid,
-        rootUri,
-        rootPath: options.root,
-        capabilities: {},
-        workspaceFolders: [{ uri: rootUri, name: "workspace" }],
-        initializationOptions: {
-          workspaceFolders: true,
-          settings: {
-            java: {
-              import: {
-                gradle: { enabled: false },
-                maven: { enabled: false },
+    await abortable(
+      lsp.request(
+        "initialize",
+        {
+          processId: process.pid,
+          rootUri,
+          rootPath: options.root,
+          capabilities: {},
+          workspaceFolders: [{ uri: rootUri, name: "workspace" }],
+          initializationOptions: {
+            workspaceFolders: true,
+            settings: {
+              java: {
+                import: {
+                  gradle: { enabled: false },
+                  maven: { enabled: false },
+                },
               },
             },
           },
         },
-      },
-      Math.max(1, deadline - Date.now()),
+        Math.max(1, deadline - Date.now()),
+      ),
+      options.signal,
     );
+    if (isAborted(options.signal)) throw new Error("JDT LS startup cancelled");
     lsp.notify("initialized", {});
-    await waitForReady(lsp, deadline, processHandle);
-    const port = await lsp.request<number>(
-      "workspace/executeCommand",
-      { command: "vscode.java.startDebugSession", arguments: [] },
-      Math.max(1, deadline - Date.now()),
+    await waitForReady(lsp, deadline, processHandle, options.signal);
+    if (isAborted(options.signal)) throw new Error("JDT LS startup cancelled");
+    const port = await abortable(
+      lsp.request<number>(
+        "workspace/executeCommand",
+        { command: "vscode.java.startDebugSession", arguments: [] },
+        Math.max(1, deadline - Date.now()),
+      ),
+      options.signal,
     );
     if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port > 65535) {
       throw new Error("java-debug returned an invalid port");
@@ -145,13 +162,37 @@ export async function startJdtls(options: JdtlsOptions): Promise<JdtlsResult> {
     };
   } catch (error) {
     lsp.dispose();
-    await terminateProcessGroup(processHandle, { termTimeoutMs: 1_000, killTimeoutMs: 1_000 });
+    const cleanup = await terminateProcessGroup(processHandle, { termTimeoutMs: 1_000, killTimeoutMs: 1_000 });
+    if (!cleanup.clean) {
+      return {
+        ok: false,
+        code: "E_CLEANUP_FAILED",
+        message: `JDT LS cleanup failed: ${error instanceof Error ? error.message : String(error)}`,
+        process: processHandle,
+      };
+    }
+    if (isAborted(options.signal)) {
+      return { ok: false, code: "E_CANCELLED", message: "JDT LS startup cancelled", process: processHandle };
+    }
     return {
       ok: false,
       code: "E_JDTLS",
       message: error instanceof Error ? error.message : String(error),
       process: processHandle,
     };
+  }
+}
+
+async function abortable<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (signal === undefined) return promise;
+  if (isAborted(signal)) throw new Error("JDT LS startup cancelled");
+  const aborted = Promise.withResolvers<never>();
+  const onAbort = (): void => aborted.reject(new Error("JDT LS startup cancelled"));
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    return await Promise.race([promise, aborted.promise]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -183,22 +224,39 @@ async function patchBundles(configIni: string, debugPlugin: string): Promise<voi
   await writeFile(configIni, lines.join("\n"), "utf8");
 }
 
-async function waitForReady(lsp: LspClient, deadline: number, processHandle: ManagedProcess): Promise<void> {
+async function waitForReady(
+  lsp: LspClient,
+  deadline: number,
+  processHandle: ManagedProcess,
+  signal?: AbortSignal,
+): Promise<void> {
+  if (isAborted(signal)) throw new Error("JDT LS startup cancelled");
   const { promise, resolve, reject } = Promise.withResolvers<void>();
-  const off = lsp.onNotification("language/status", (params) => {
+  const onReady = (params: unknown): void => {
     if (typeof params === "object" && params !== null && Reflect.get(params, "type") === "ServiceReady") {
-      off();
+      finish();
       resolve();
     }
-  });
-  const timer = setTimeout(() => {
+  };
+  const off = lsp.onNotification("language/status", onReady);
+  const onAbort = (): void => {
+    finish();
+    reject(new Error("JDT LS startup cancelled"));
+  };
+  const finish = (): void => {
+    clearTimeout(timer);
     off();
+    signal?.removeEventListener("abort", onAbort);
+  };
+  const timer = setTimeout(() => {
+    finish();
     reject(new Error(processHandle.hasExited ? `JDT LS exited: ${processHandle.stderrTail.slice(0, 300)}` : "JDT LS did not become ready"));
   }, Math.max(1, deadline - Date.now()));
   timer.unref?.();
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
     await promise;
   } finally {
-    clearTimeout(timer);
+    finish();
   }
 }

@@ -191,10 +191,19 @@ export async function readProcessIdentity(pid: number): Promise<ProcessIdentity 
   } catch {
     return undefined;
   }
-  const uid = typeof process.getuid === "function" ? process.getuid() : -1;
-  const started = await readStartTime(pid);
-  if (started === undefined) return undefined;
-  return { uid, pid, startIdentity: started };
+  const [uid, started] = await Promise.all([readTargetUid(pid), readStartTime(pid)]);
+  if (started === undefined || (uid === undefined && process.platform !== "win32")) return undefined;
+  return { uid: uid ?? -1, pid, startIdentity: started };
+}
+
+async function readTargetUid(pid: number): Promise<number | undefined> {
+  try {
+    const { stdout } = await promisify(execFile)("/bin/ps", ["-o", "uid=", "-p", String(pid)], { timeout: 5_000 });
+    const uid = Number(stdout.trim());
+    return Number.isInteger(uid) ? uid : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function readStartTime(pid: number): Promise<string | undefined> {

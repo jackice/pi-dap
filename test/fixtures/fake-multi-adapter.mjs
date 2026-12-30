@@ -131,10 +131,20 @@ function handle(request, write, role) {
     }
     case "launch":
     case "attach":
+      if (!isRoot && mode === "child-launch-fail") {
+        errorResponse(write, request, "child launch failed");
+        marker(`child-launch-fail:${role}`);
+        return;
+      }
       response(write, request, {});
       if (!isRoot && mode === "slow-child-launch") {
         marker(`child-launch:${role}`);
         setTimeout(() => event(write, "initialized", {}), 300);
+        return;
+      }
+      if (!isRoot && mode === "child-init-isolation" && role === "parent") {
+        marker(`parent-launch-waiting:${role}`);
+        setTimeout(() => event(write, "initialized", {}), 1_000);
         return;
       }
       event(write, "initialized", {});
@@ -169,7 +179,14 @@ function handle(request, write, role) {
           }, 20);
           return;
         }
-        if (mode === "slow-child-init" || mode === "slow-child-launch" || mode === "child-init-fail") {
+        if (mode === "child-init-isolation") {
+          setTimeout(() => {
+            sendStartDebugging("parent-1", "parent");
+            sendStartDebugging("worker-1", "worker");
+          }, 20);
+          return;
+        }
+        if (mode === "slow-child-init" || mode === "slow-child-launch" || mode === "child-init-fail" || mode === "child-launch-fail") {
           setTimeout(() => sendStartDebugging("single-1", "single"), 20);
           return;
         }

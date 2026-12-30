@@ -4,8 +4,8 @@ import { isAbsolute, join } from "node:path";
 import { adapterFor, detectAdapter, normalizeAdapterId, type AdapterDescriptor, type AdapterId, type PathRule } from "../adapters/registry.js";
 import type { AdapterResolver, ResolvedAdapter } from "../adapters/resolve.js";
 import { establishConnection, type EstablishedConnection } from "../adapters/transport.js";
-import { readLoopbackListeners, readProcessIdentity } from "../platform/process.js";
-import { isAborted } from "../platform/abort.js";
+import { readLoopbackListeners, readProcessIdentity, terminateProcessGroup, type ManagedProcess } from "../platform/process.js";
+import { isAborted, linkAbortSignals } from "../platform/abort.js";
 import { startJdtls, type JdtlsOptions, type JdtlsResult } from "../platform/jdtls.js";
 import { connectLoopback } from "../platform/socket.js";
 import { DapClient, streamsTransport } from "../protocol/client.js";
@@ -69,6 +69,9 @@ export class DebugService {
   private startTask: Promise<unknown> | undefined;
   private residueValue: Residue | undefined;
   private residueSession: DebugSession | undefined;
+  private residueProcess: ManagedProcess | undefined;
+  private startController: AbortController | undefined;
+  private disposed = false;
   private generationValue: number;
   private idleTimer: NodeJS.Timeout | undefined;
 
@@ -85,6 +88,10 @@ export class DebugService {
     return this.active?.session;
   }
 
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
   get generation(): number {
     return this.generationValue;
   }
@@ -93,19 +100,26 @@ export class DebugService {
     if (isAborted(signal)) return this.cancelledResult();
     const blocked = this.startBlocked();
     if (blocked !== undefined) return blocked;
+    const controller = new AbortController();
+    const linked = linkAbortSignals(signal, controller.signal);
+    this.startController = controller;
     this.starting = true;
-    const task = this.launchInternal(input, signal);
+    const task = this.launchInternal(input, linked.signal);
     this.startTask = task;
     try {
       return await task;
     } finally {
+      linked.dispose();
       this.starting = false;
+      if (this.startController === controller) this.startController = undefined;
       if (this.startTask === task) this.startTask = undefined;
     }
   }
 
   private async launchInternal(input: DebugToolInput, signal?: AbortSignal): Promise<DebugResult<SessionSnapshot>> {
     if (isAborted(signal)) return this.cancelledResult();
+    const access = this.accessBlocked();
+    if (access !== undefined) return access;
     const profileEntry = input.profile === undefined ? undefined : this.options.config.profiles?.[input.profile];
     const profile = profileEntry?.request === "launch" ? profileEntry : undefined;
     const adapterId = this.selectAdapter(input.adapter, profile?.adapter, input.program ?? profile?.program);
@@ -138,19 +152,26 @@ export class DebugService {
       return failed("unavailable", this.state(), "E_ADAPTER", [`no ${adapterId} debug adapter found in configuration or PATH`]);
     }
 
+    const accessBeforeSpawn = this.accessBlocked();
+    if (accessBeforeSpawn !== undefined) return accessBeforeSpawn;
     if (isAborted(signal)) return this.cancelledResult();
     const descriptor = adapterFor(adapterId);
     const generation = ++this.generationValue;
     const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
+    const adapterEnv = this.options.config.adapters?.[adapterId]?.env;
     const connection = await establishConnection(resolved, {
       cwd: cwdResult.cwd,
-      ...(this.options.config.adapters?.[adapterId]?.env === undefined
-        ? {}
-        : { env: this.options.config.adapters[adapterId]?.env }),
+      ...(adapterEnv === undefined ? {} : { env: adapterEnv }),
       ...(signal === undefined ? {} : { signal }),
     });
-    if (!connection.ok) return this.connectionFailure(connection);
+    if (!connection.ok) return this.connectionFailure(connection, adapterId);
     const session = this.createSession(identity, resolved, descriptor, connection.connection);
+    const preHandshake = this.accessBlocked();
+    if (preHandshake !== undefined || isAborted(signal)) {
+      const cleanup = await this.finishSession(session);
+      if (cleanup !== undefined) return failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+      return preHandshake ?? this.cancelledResult();
+    }
     const handshake = await session.startLaunch(
       {
         program,
@@ -167,9 +188,11 @@ export class DebugService {
       const cleanup = await this.finishSession(session);
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
-    if (isAborted(signal)) {
+    const postHandshake = this.accessBlocked();
+    if (postHandshake !== undefined || isAborted(signal)) {
       const cleanup = await this.finishSession(session);
-      return cleanup === undefined ? this.cancelledResult() : failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+      if (cleanup !== undefined) return failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+      return postHandshake ?? this.cancelledResult();
     }
     this.install(session, resolved, generation);
     return handshake;
@@ -196,16 +219,32 @@ export class DebugService {
     if (!mapping.ok) return failed("denied", this.state(), mapping.code, [mapping.message]);
     const breakpoints = await this.resolveBreakpoints(input.breakpoints);
     if (!breakpoints.ok) return failed(breakpoints.status, this.state(), breakpoints.code, [breakpoints.message]);
+    const accessBeforeJdtls = this.accessBlocked();
+    if (accessBeforeJdtls !== undefined) return accessBeforeJdtls;
     const jdtls = await (this.options.startJdtls ?? startJdtls)({
       root: this.options.root,
       agentDir: this.options.agentDir,
       config: this.options.config.java,
       ...(this.options.config.startupTimeoutMs === undefined ? {} : { timeoutMs: this.options.config.startupTimeoutMs }),
+      ...(signal === undefined ? {} : { signal }),
     });
-    if (!jdtls.ok) return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
+    if (!jdtls.ok) {
+      if (jdtls.code === "E_CANCELLED") return this.cancelledResult();
+      if (jdtls.code === "E_CLEANUP_FAILED") {
+        return jdtls.process === undefined
+          ? failed("error", "cleanup_failed", "E_CLEANUP_FAILED", [jdtls.message])
+          : this.recordProcessResidue("java", jdtls.process, jdtls.message);
+      }
+      return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
+    }
     if (isAborted(signal)) {
       await jdtls.session.dispose();
       return this.cancelledResult();
+    }
+    const accessAfterJdtls = this.accessBlocked();
+    if (accessAfterJdtls !== undefined) {
+      await jdtls.session.dispose();
+      return accessAfterJdtls;
     }
     const generation = ++this.generationValue;
     const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
@@ -254,10 +293,12 @@ export class DebugService {
       await jdtls.session.dispose();
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
-    if (isAborted(signal)) {
+    const postHandshake = this.accessBlocked();
+    if (postHandshake !== undefined || isAborted(signal)) {
       const cleanup = await this.finishSession(session);
       await jdtls.session.dispose();
-      return cleanup === undefined ? this.cancelledResult() : failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+      if (cleanup !== undefined) return failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+      return postHandshake ?? this.cancelledResult();
     }
     this.install(session, resolved, generation, jdtls.session.dispose);
     return handshake;
@@ -271,13 +312,18 @@ export class DebugService {
     if (isAborted(signal)) return this.cancelledResult();
     const blocked = this.startBlocked();
     if (blocked !== undefined) return blocked;
+    const controller = new AbortController();
+    const linked = linkAbortSignals(signal, controller.signal);
+    this.startController = controller;
     this.starting = true;
-    const task = this.attachInternal(input, approval, signal);
+    const task = this.attachInternal(input, approval, linked.signal);
     this.startTask = task;
     try {
       return await task;
     } finally {
+      linked.dispose();
       this.starting = false;
+      if (this.startController === controller) this.startController = undefined;
       if (this.startTask === task) this.startTask = undefined;
     }
   }
@@ -288,6 +334,8 @@ export class DebugService {
     signal?: AbortSignal,
   ): Promise<DebugResult<SessionSnapshot>> {
     if (isAborted(signal)) return this.cancelledResult();
+    const access = this.accessBlocked();
+    if (access !== undefined) return access;
     const profileName = input.profile;
     if (profileName === undefined) return failed("error", this.state(), "E_INPUT", ["attach requires an approved profile"]);
     const profile = this.options.config.profiles?.[profileName];
@@ -344,6 +392,8 @@ export class DebugService {
     if (descriptor.attachArguments === undefined) {
       return failed("unsupported", this.state(), "E_UNSUPPORTED", [`${profile.adapter} adapter does not support attach`]);
     }
+    const accessBeforeSpawn = this.accessBlocked();
+    if (accessBeforeSpawn !== undefined) return accessBeforeSpawn;
     if (isAborted(signal)) return this.cancelledResult();
     const generation = ++this.generationValue;
     const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
@@ -353,8 +403,14 @@ export class DebugService {
       ...(adapterEnv === undefined ? {} : { env: adapterEnv }),
       ...(signal === undefined ? {} : { signal }),
     });
-    if (!connection.ok) return this.connectionFailure(connection);
+    if (!connection.ok) return this.connectionFailure(connection, profile.adapter);
     const session = this.createSession(identity, resolved, descriptor, connection.connection, true);
+    const preHandshake = this.accessBlocked();
+    if (preHandshake !== undefined || isAborted(signal)) {
+      const cleanup = await this.finishSession(session);
+      if (cleanup !== undefined) return failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+      return preHandshake ?? this.cancelledResult();
+    }
     const attachArgs = descriptor.attachArguments({
       host: profile.host ?? "127.0.0.1",
       port: profile.port ?? 0,
@@ -373,9 +429,11 @@ export class DebugService {
       const cleanup = await this.finishSession(session);
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
-    if (isAborted(signal)) {
+    const postHandshake = this.accessBlocked();
+    if (postHandshake !== undefined || isAborted(signal)) {
       const cleanup = await this.finishSession(session);
-      return cleanup === undefined ? this.cancelledResult() : failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+      if (cleanup !== undefined) return failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+      return postHandshake ?? this.cancelledResult();
     }
     this.install(session, resolved, generation);
     const snapshot = session.snapshot();
@@ -394,16 +452,32 @@ export class DebugService {
     if (this.options.config.java?.jdtlsHome === undefined || this.options.config.java?.javaDebugPlugin === undefined) {
       return failed("unavailable", this.state(), "E_JDTLS", ["java.jdtlsHome and java.javaDebugPlugin must be configured"]);
     }
+    const accessBeforeJdtls = this.accessBlocked();
+    if (accessBeforeJdtls !== undefined) return accessBeforeJdtls;
     const jdtls = await (this.options.startJdtls ?? startJdtls)({
       root: this.options.root,
       agentDir: this.options.agentDir,
       config: this.options.config.java,
       ...(this.options.config.startupTimeoutMs === undefined ? {} : { timeoutMs: this.options.config.startupTimeoutMs }),
+      ...(signal === undefined ? {} : { signal }),
     });
-    if (!jdtls.ok) return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
+    if (!jdtls.ok) {
+      if (jdtls.code === "E_CANCELLED") return this.cancelledResult();
+      if (jdtls.code === "E_CLEANUP_FAILED") {
+        return jdtls.process === undefined
+          ? failed("error", "cleanup_failed", "E_CLEANUP_FAILED", [jdtls.message])
+          : this.recordProcessResidue("java", jdtls.process, jdtls.message);
+      }
+      return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
+    }
     if (isAborted(signal)) {
       await jdtls.session.dispose();
       return this.cancelledResult();
+    }
+    const accessAfterJdtls = this.accessBlocked();
+    if (accessAfterJdtls !== undefined) {
+      await jdtls.session.dispose();
+      return accessAfterJdtls;
     }
     const generation = ++this.generationValue;
     const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
@@ -456,10 +530,12 @@ export class DebugService {
       await jdtls.session.dispose();
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
-    if (isAborted(signal)) {
+    const postHandshake = this.accessBlocked();
+    if (postHandshake !== undefined || isAborted(signal)) {
       const cleanup = await this.finishSession(session);
       await jdtls.session.dispose();
-      return cleanup === undefined ? this.cancelledResult() : failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+      if (cleanup !== undefined) return failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+      return postHandshake ?? this.cancelledResult();
     }
     this.install(session, resolved, generation, jdtls.session.dispose);
     const snapshot = session.snapshot();
@@ -484,6 +560,8 @@ export class DebugService {
     if (session === undefined) {
       return failed("unavailable", this.state(), "E_NO_SESSION", ["no debug session; launch or attach first"]);
     }
+    const access = this.accessBlocked();
+    if (access !== undefined) return access;
     if (signal?.aborted === true) return failed("cancelled", session.state, "E_CANCELLED", ["operation cancelled"]);
     const file = input.file === undefined ? undefined : await this.resolveFile(input.file);
     const requireFile = (): string | undefined => file?.path;
@@ -563,6 +641,8 @@ export class DebugService {
   }
 
   async terminate(): Promise<DebugResult<CleanupResult>> {
+    this.startController?.abort();
+    await this.whenIdle();
     const active = this.active;
     if (active === undefined) {
       const retry = this.residueSession;
@@ -579,8 +659,29 @@ export class DebugService {
         }
         this.residueValue = undefined;
         this.residueSession = undefined;
+        this.residueProcess = undefined;
         retry.dispose();
         return ok("terminated", cleanup);
+      }
+      if (this.residueProcess !== undefined) {
+        const release = await this.releaseResidueProcess(this.residueProcess);
+        if (!release.clean) {
+          if (this.residueValue !== undefined) {
+            this.residueValue = {
+              ...this.residueValue,
+              result: { ...this.residueValue.result, residual: release.residual },
+            };
+          }
+          return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", release.residual);
+        }
+        this.residueValue = undefined;
+        this.residueProcess = undefined;
+        return ok("terminated", {
+          session: "released",
+          adapter: "released",
+          target: "unknown",
+          residual: [],
+        });
       }
       if (this.residueValue !== undefined) {
         return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", this.residueValue.result.residual);
@@ -610,6 +711,8 @@ export class DebugService {
   }
 
   async dispose(reason: string): Promise<void> {
+    this.disposed = true;
+    this.startController?.abort();
     this.stopIdleTimer();
     await this.whenIdle();
     this.stopIdleTimer();
@@ -662,14 +765,50 @@ export class DebugService {
     return failed("cancelled", this.state(), "E_CANCELLED", ["operation cancelled"]);
   }
 
-  private connectionFailure(connection: { code: string; message: string; residual?: string[] }): DebugResult<SessionSnapshot> {
+  private connectionFailure(
+    connection: { code: string; message: string; residual?: string[]; process?: ManagedProcess },
+    adapterId: string,
+  ): DebugResult<SessionSnapshot> {
     if (connection.code === "E_CANCELLED") {
       return failed("cancelled", this.state(), "E_CANCELLED", [connection.message]);
     }
-    if (connection.residual !== undefined && connection.residual.length > 0) {
-      return failed("error", this.state(), "E_CLEANUP_FAILED", connection.residual);
+    const residual = connection.residual ?? [];
+    if (residual.length > 0 || connection.code === "E_CLEANUP_FAILED") {
+      const details = residual.length > 0 ? residual : [connection.message];
+      this.residueValue = {
+        sessionId: `connection-${randomUUID()}`,
+        adapter: adapterId,
+        state: "cleanup_failed",
+        result: { session: "released", adapter: "failed", target: "unknown", residual: details },
+      };
+      this.residueProcess = connection.process;
+      this.residueSession = undefined;
+      return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", details);
     }
     return failed("unavailable", this.state(), connection.code, [connection.message]);
+  }
+
+  private recordProcessResidue(adapterId: string, processHandle: ManagedProcess, message: string): DebugResult<SessionSnapshot> {
+    this.residueValue = {
+      sessionId: `process-${randomUUID()}`,
+      adapter: adapterId,
+      state: "cleanup_failed",
+      result: { session: "released", adapter: "failed", target: "unknown", residual: [message] },
+    };
+    this.residueProcess = processHandle;
+    this.residueSession = undefined;
+    return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", [message]);
+  }
+
+  private async releaseResidueProcess(processHandle: ManagedProcess): Promise<{ clean: boolean; residual: string[] }> {
+    const result = await terminateProcessGroup(processHandle, { termTimeoutMs: 2_000, killTimeoutMs: 2_000 });
+    let clean = result.clean;
+    if (!clean) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      clean = !processHandle.isGroupAlive();
+    }
+    if (clean) return { clean: true, residual: [] };
+    return { clean: false, residual: [`adapter process group ${processHandle.pid} is still alive`] };
   }
 
   private startBlocked(): DebugResult<SessionSnapshot> | undefined {
@@ -692,8 +831,21 @@ export class DebugService {
         [`a debug session is already active (${this.active.session.sessionId}); terminate it first`],
       );
     }
+    return this.accessBlocked();
+  }
+
+  private accessBlocked(): DebugResult<SessionSnapshot> | undefined {
+    if (this.disposed) {
+      return failed("error", this.state(), "E_DISPOSED", ["debug service has been disposed"]);
+    }
     if (!this.options.trusted) {
       return failed("denied", this.state(), "E_UNTRUSTED", ["debugging requires a trusted project"]);
+    }
+    if (this.options.checkPermission !== undefined) {
+      const scopeId = this.options.policy.currentScope;
+      if (scopeId === undefined || !this.options.checkPermission(scopeId)) {
+        return failed("denied", this.state(), "E_AUTH_REQUIRED", ["此调试操作需要用户授权"]);
+      }
     }
     return undefined;
   }
@@ -870,6 +1022,8 @@ export class DebugService {
         state: "cleanup_failed",
         result: cleanup,
       };
+      this.residueSession = session;
+      this.residueProcess = undefined;
       return { state: "cleanup_failed", result: cleanup };
     }
     return undefined;

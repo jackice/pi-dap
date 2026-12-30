@@ -256,6 +256,55 @@ describe("DebugSession control and queries", () => {
     }
   });
 
+  it("maps all step actions to valid DAP commands", async () => {
+    const { session, root } = await createSession();
+    try {
+      await launch(session, root);
+      await waitUntil(() => session.state === "stopped", 2_000);
+      for (const action of ["step_in", "step_over", "step_out"] as const) {
+        const result = await session.resume(action, 1);
+        expect(result.status, `${action}: ${JSON.stringify(result)}`).toBe("ok");
+        expect(session.state).toBe("stopped");
+      }
+    } finally {
+      await cleanup(session);
+    }
+  });
+
+  it("ignores output events while waiting for a step to stop", async () => {
+    const { session, root } = await createSession("slow-step");
+    try {
+      await launch(session, root);
+      await waitUntil(() => session.state === "stopped", 2_000);
+      const startedAt = Date.now();
+      const resumed = await session.resume("step_over", 1);
+      const elapsed = Date.now() - startedAt;
+      expect(resumed.status).toBe("ok");
+      expect(elapsed).toBeGreaterThanOrEqual(100);
+      expect(session.state).toBe("stopped");
+    } finally {
+      await cleanup(session);
+    }
+  });
+
+  it("cancels waiting for a step stop without terminating the session", async () => {
+    const { session, root } = await createSession("slow-step");
+    try {
+      await launch(session, root);
+      await waitUntil(() => session.state === "stopped", 2_000);
+      const controller = new AbortController();
+      const pending = session.resume("step_over", 1, controller.signal);
+      setTimeout(() => controller.abort(), 20);
+      const result = await pending;
+      expect(result.status).toBe("cancelled");
+      expect(result.code).toBe("E_CANCELLED");
+      const threads = await session.getThreads();
+      expect(threads.status).toBe("ok");
+    } finally {
+      await cleanup(session);
+    }
+  });
+
   it("marks timed-out breakpoint calls unknown and resends the full set on sync", async () => {
     const { session, root } = await createSession("breakpoint-timeout", 200);
     try {

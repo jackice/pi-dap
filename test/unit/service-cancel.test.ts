@@ -177,4 +177,48 @@ describe("DebugService cancellation", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("aborts an in-flight launch when terminate is requested", async () => {
+    const root = await makeRoot();
+    const pids: number[] = [];
+    const log = join(root, "requests.log");
+    const service = makeService(root, pids, log);
+    try {
+      const launching = service.launch({ action: "launch", adapter: "python", program: join(root, "main.py") });
+      await waitForCommand(log, "initialize");
+      const terminated = await service.terminate();
+      expect(terminated.status, JSON.stringify(terminated)).toBe("ok");
+      expect(terminated.data?.adapter).toBe("released");
+      const launched = await launching;
+      expect(launched.status).toBe("cancelled");
+      expect(launched.code).toBe("E_CANCELLED");
+      expect(service.session).toBeUndefined();
+      expect(service.residueDiagnostic()).toBeUndefined();
+      expect(pids).toHaveLength(1);
+      expect(isAlive(pids[0]!), `pid ${pids[0]} still alive`).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("aborts an in-flight launch when dispose is requested", async () => {
+    const root = await makeRoot();
+    const pids: number[] = [];
+    const log = join(root, "requests.log");
+    const service = makeService(root, pids, log);
+    try {
+      const launching = service.launch({ action: "launch", adapter: "python", program: join(root, "main.py") });
+      await waitForCommand(log, "initialize");
+      await service.dispose("test dispose");
+      const launched = await launching;
+      expect(launched.status).toBe("cancelled");
+      expect(service.session).toBeUndefined();
+      expect(service.isDisposed).toBe(true);
+      expect(service.residueDiagnostic()).toBeUndefined();
+      expect(pids).toHaveLength(1);
+      expect(isAlive(pids[0]!), `pid ${pids[0]} still alive`).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

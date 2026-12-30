@@ -1,4 +1,4 @@
-import { PassThrough } from "node:stream";
+import { PassThrough, Writable } from "node:stream";
 import { describe, expect, it } from "vitest";
 import type { DapEventFrame, DapResponseFrame } from "../../src/protocol/framing.js";
 import { FrameProtocolError, FrameReader, encodeFrame } from "../../src/protocol/framing.js";
@@ -244,6 +244,34 @@ describe("DapClient", () => {
     h.client.dispose();
     expect(h.closeCount.value).toBe(1);
   });
+
+  it("times out and cancels blocked writes without unhandled rejections", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    const blocked = new Writable({
+      write(_chunk, _encoding, _callback) {
+        // 模拟不读取数据的适配器：写入回调永不返回。
+      },
+    });
+    const client = new DapClient(streamsTransport(new PassThrough(), blocked, () => blocked.destroy()));
+    try {
+      await expect(client.request("threads", undefined, { timeoutMs: 30 })).rejects.toMatchObject({ code: "E_TIMEOUT" });
+      const controller = new AbortController();
+      const pending = client.request("threads", undefined, { timeoutMs: 5_000, signal: controller.signal });
+      setTimeout(() => controller.abort(), 10);
+      await expect(pending).rejects.toMatchObject({ code: "E_CANCELLED" });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(unhandled).toEqual([]);
+      expect(client.pendingCount).toBe(0);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      client.dispose();
+      blocked.destroy();
+    }
+  }, 2_000);
 });
 
 function read<T>(value: unknown): T {

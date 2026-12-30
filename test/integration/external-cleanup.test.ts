@@ -127,6 +127,46 @@ describe("external attach cleanup", () => {
       await rm(root, { recursive: true, force: true });
     }
   }, 30_000);
+
+  it("reports unknown detach when external disconnect is rejected", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dap-external-"));
+    let pid: number | undefined;
+    try {
+      const resolved: ResolvedAdapter = {
+        id: "python",
+        command: [process.execPath, fake, "--mode=disconnect-fail"],
+        source: "config",
+      };
+      const connection = await establishConnection(resolved, { cwd: root });
+      if (!connection.ok) throw new Error(connection.message);
+      pid = connection.connection.process?.pid;
+      expect(pid).toBeDefined();
+      const session = new DebugSession({
+        identity: { owner: "external", id: "external-disconnect-fail", generation: 1, root },
+        adapter: resolved,
+        descriptor: adapterFor("python"),
+        client: connection.connection.client,
+        ...(connection.connection.process === undefined ? {} : { process: connection.connection.process }),
+        startupTimeoutMs: 10_000,
+        externalTarget: true,
+      });
+      try {
+        const attached = await session.startAttach({ cwd: root, breakpoints: {} }, { request: "attach" });
+        expect(attached.status, JSON.stringify(attached)).toBe("ok");
+        const cleanup = await session.requestCleanup("test");
+        expect(cleanup.adapter).toBe("released");
+        expect(cleanup.target).toBe("unknown");
+        expect(cleanup.residual.join(" ")).toContain("disconnect failed");
+        expect(session.state).toBe("cleanup_failed");
+        expect(isAlive(pid!), `adapter pid ${pid} still alive`).toBe(false);
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      await killGroup(pid);
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 async function killGroup(pid: number | undefined): Promise<void> {

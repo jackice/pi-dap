@@ -64,4 +64,40 @@ describe("Java port failure", () => {
     expect(disposed).toBe(true);
     expect(receivedTimeout).toBe(120_000);
   }, 20_000);
+
+  it("forwards cancellation to JDT LS startup and maps cancellation", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-dap-java-cancel-")));
+    let receivedSignal: AbortSignal | undefined;
+    const config: DapConfig = {
+      startupTimeoutMs: 120_000,
+      java: { jdtlsHome: "/tmp", javaDebugPlugin: "/tmp/plugin.jar" },
+      profiles: { app: { request: "launch", adapter: "java", mainClass: "com.example.App", classPaths: ["out"] } },
+    };
+    const service = new DebugService({
+      owner: "java-cancel",
+      root,
+      agentDir: root,
+      trusted: true,
+      config,
+      resolver: new AdapterResolver({ env: process.env, pathDirs: [] }),
+      policy: new DebugPolicy(),
+      startJdtls: async (options) => {
+        receivedSignal = options.signal;
+        await new Promise<void>((resolve) => {
+          if (options.signal?.aborted === true) resolve();
+          else options.signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+        return { ok: false, code: "E_CANCELLED", message: "JDT LS startup cancelled" };
+      },
+    });
+    const controller = new AbortController();
+    const pending = service.launch({ action: "launch", profile: "app" }, controller.signal);
+    setTimeout(() => controller.abort(), 10);
+    const result = await pending;
+    expect(receivedSignal).toBeDefined();
+    expect(receivedSignal?.aborted).toBe(true);
+    expect(result.status).toBe("cancelled");
+    expect(result.code).toBe("E_CANCELLED");
+    expect(service.session).toBeUndefined();
+  }, 20_000);
 });

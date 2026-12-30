@@ -146,11 +146,12 @@ export class DapClient {
     });
 
     const frame: DapRequestFrame = { seq, type: "request", command, ...(args === undefined ? {} : { arguments: args }) };
-    try {
-      await this.writer.write(frame);
-    } catch (error) {
-      this.settle(seq, error instanceof ProtocolError ? error : new ProtocolError("E_PROTOCOL", String(error)));
-    }
+    void this.writer.write(frame).then(
+      () => undefined,
+      (error: unknown) => {
+        this.settle(seq, error instanceof ProtocolError ? error : new ProtocolError("E_PROTOCOL", String(error)));
+      },
+    );
     return (await promise) as T;
   }
 

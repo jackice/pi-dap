@@ -230,11 +230,13 @@ export class FrameReader extends EventEmitter {
 export class FrameWriter {
   private readonly stream: Writable;
   private readonly maxFrameBytes: number;
+  private readonly maxQueuedBytes: number;
   private closed = false;
 
-  constructor(stream: Writable, limits: Partial<Pick<FrameLimits, "maxFrameBytes">> = {}) {
+  constructor(stream: Writable, limits: Partial<Pick<FrameLimits, "maxFrameBytes" | "maxQueuedBytes">> = {}) {
     this.stream = stream;
     this.maxFrameBytes = limits.maxFrameBytes ?? DEFAULT_FRAME_LIMITS.maxFrameBytes;
+    this.maxQueuedBytes = limits.maxQueuedBytes ?? DEFAULT_FRAME_LIMITS.maxQueuedBytes;
     stream.on("error", (error: Error) => {
       this.closed = true;
       this.emitter.emit("error", error);
@@ -253,8 +255,12 @@ export class FrameWriter {
     const body = Buffer.from(JSON.stringify(frame), "utf8");
     if (body.length > this.maxFrameBytes) throw new FrameProtocolError("frame exceeds limit");
     const header = Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii");
+    const payload = Buffer.concat([header, body]);
+    if (this.stream.writableLength + payload.length > this.maxQueuedBytes) {
+      throw new FrameProtocolError("queued write bytes exceed limit");
+    }
     const { promise, resolve, reject } = Promise.withResolvers<void>();
-    this.stream.write(Buffer.concat([header, body]), (error) => {
+    this.stream.write(payload, (error) => {
       if (error) reject(error);
       else resolve();
     });

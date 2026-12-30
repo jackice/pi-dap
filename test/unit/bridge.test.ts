@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { DebugService } from "../../src/core/service.js";
 import { createDapExtension, type DapExtensionOptions } from "../../src/pi/bridge.js";
+import { readProcessIdentity } from "../../src/platform/process.js";
 
 const fixturePath = fileURLToPath(new URL("../fixtures/fake-dap-adapter.mjs", import.meta.url));
 
@@ -684,6 +685,59 @@ describe("Pi bridge", () => {
     } finally {
       await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
       await rm(logDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("rejects a late attach confirmation after /dap off", async () => {
+    const identity = await readProcessIdentity(process.pid);
+    expect(identity).toBeDefined();
+    const confirmCalled = Promise.withResolvers<void>();
+    let confirmResolve: ((value: boolean) => void) | undefined;
+    let service: DebugService | undefined;
+    const { pi, tool, root, commands } = await harness(
+      {
+        adapters: { python: { command: [process.execPath, fixturePath] } },
+        profiles: {
+          target: {
+            request: "attach",
+            adapter: "python",
+            host: "127.0.0.1",
+            port: 5678,
+            listen: true,
+            targetIdentity: identity!,
+            connectionRef: "ref",
+          },
+        },
+      },
+      true,
+      (options) => {
+        service = new DebugService(options);
+        return service;
+      },
+    );
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    ctx.ui.confirm = async () => {
+      confirmCalled.resolve();
+      return new Promise<boolean>((resolve) => {
+        confirmResolve = resolve;
+      });
+    };
+    await commands.get("dap")!("on", ctx);
+    try {
+      const pending = tool.execute("id", { action: "attach", profile: "target" }, undefined, undefined, ctx);
+      await confirmCalled.promise;
+      await commands.get("dap")!("off", ctx);
+      confirmResolve?.(true);
+      const result = await pending;
+      expect(result.isError).toBe(true);
+      expect(service?.session).toBeUndefined();
+      expect(service?.isDisposed).toBe(true);
+    } finally {
+      confirmResolve?.(false);
+      await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+      await rm(root, { recursive: true, force: true });
     }
   }, 30_000);
 });

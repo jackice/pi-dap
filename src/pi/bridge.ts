@@ -418,7 +418,7 @@ class Bridge {
     const startedAt = performance.now();
     let result = await this.dispatch(service, input, signal);
     if (result.status === "denied" && result.code === "E_AUTH_REQUIRED") {
-      result = await this.approveAndRetry(service, input, ctx, result, signal);
+      result = await this.approveAndRetry(service, input, ctx, result, signal, scopeId, root);
     }
     const elapsed = Math.round(performance.now() - startedAt);
     const text = boundText(formatResult(input.action, result, root), HARD_OUTPUT_BYTES).text;
@@ -443,9 +443,12 @@ class Bridge {
     input: DebugToolInput,
     ctx: ExtensionToolContext,
     first: DebugResult<unknown>,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    scopeId: string,
+    root: string,
   ): Promise<DebugResult<unknown>> {
     if (isAborted(signal)) return this.cancelledResult(service);
+    if (!this.confirmationStillValid(service, ctx, scopeId, root)) return this.authorizationDenied(service);
     if (input.action === "evaluate") {
       if (!ctx.hasUI) return first;
       const approved = await ctx.ui.confirm(
@@ -454,6 +457,7 @@ class Bridge {
       );
       if (!approved) return first;
       if (isAborted(signal)) return this.cancelledResult(service);
+      if (!this.confirmationStillValid(service, ctx, scopeId, root)) return this.authorizationDenied(service);
       this.policy.authorizeEvaluate(service.generation);
       return service.execute(input, signal);
     }
@@ -469,11 +473,12 @@ class Bridge {
       );
       if (!approved) return first;
       if (isAborted(signal)) return this.cancelledResult(service);
+      if (!this.confirmationStillValid(service, ctx, scopeId, root)) return this.authorizationDenied(service);
       this.policy.authorizeAttach({
         owner: this.owner,
-        scopeId: this.policy.currentScope ?? "",
+        scopeId,
         profile: profileName,
-        workspaceRoot: this.root ?? "",
+        workspaceRoot: root,
         generation: service.generation + 1,
         targetKey: targetKeyFor(profile),
         ...(profile.connectionRef === undefined ? {} : { connectionRef: profile.connectionRef }),
@@ -481,6 +486,23 @@ class Bridge {
       return service.attach(input, { mode: "interactive" }, signal);
     }
     return first;
+  }
+
+  private confirmationStillValid(service: DebugService, ctx: ExtensionToolContext, scopeId: string, root: string): boolean {
+    return (
+      this.service === service &&
+      this.root === root &&
+      !service.isDisposed &&
+      this.policy.currentScope === scopeId &&
+      this.policy.check(scopeId) &&
+      this.checkWithHost(scopeId) &&
+      ctx.isProjectTrusted()
+    );
+  }
+
+  private authorizationDenied(service: DebugService): DebugResult<unknown> {
+    const state = service.session?.state ?? (service.residueDiagnostic() === undefined ? "terminated" : "cleanup_failed");
+    return failed("denied", state, "E_AUTH_REQUIRED", ["此调试操作需要用户授权"]);
   }
 
   private cancelledResult(service: DebugService): DebugResult<unknown> {

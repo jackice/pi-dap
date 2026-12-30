@@ -57,7 +57,7 @@ describe("adapter startup cleanup", () => {
       const result = await establishConnection(resolved, {
         cwd: root,
         env: { PI_FAKE_PID_FILE: pidFile },
-        endpointTimeoutMs: 100,
+        endpointTimeoutMs: 1_500,
       });
       expect(result.ok).toBe(false);
       if (result.ok) return;
