@@ -1,6 +1,8 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { DapClient, streamsTransport } from "../protocol/client.js";
 import { connectLoopback, createLoopbackListener, parseLoopbackEndpoint } from "../platform/socket.js";
-import { spawnManaged, whitelistedEnv, type ManagedProcess } from "../platform/process.js";
+import { isAborted } from "../platform/abort.js";
+import { spawnManaged, terminateProcessGroup, whitelistedEnv, type ManagedProcess } from "../platform/process.js";
 import type { ResolvedAdapter } from "./resolve.js";
 import { adapterFor, type AdapterDescriptor } from "./registry.js";
 
@@ -9,6 +11,7 @@ export interface AdapterLaunchOptions {
   env?: Record<string, string>;
   endpointTimeoutMs?: number;
   socketReadyTimeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface EstablishedConnection {
@@ -20,24 +23,30 @@ export interface EstablishedConnection {
 
 export type EstablishResult =
   | { ok: true; connection: EstablishedConnection }
-  | { ok: false; code: string; message: string; process?: ManagedProcess };
+  | { ok: false; code: string; message: string; process?: ManagedProcess; residual?: string[] };
 
 export async function establishConnection(
   adapter: ResolvedAdapter,
   options: AdapterLaunchOptions,
 ): Promise<EstablishResult> {
+  if (isAborted(options.signal)) {
+    return { ok: false, code: "E_CANCELLED", message: "adapter startup cancelled" };
+  }
   const descriptor = adapterFor(adapter.id);
   if (descriptor.connectMode === "stdio") return establishStdio(adapter, descriptor, options);
   return establishTcp(adapter, descriptor, options);
 }
 
-function establishStdio(
+async function establishStdio(
   adapter: ResolvedAdapter,
   descriptor: AdapterDescriptor,
   options: AdapterLaunchOptions,
-): EstablishResult {
+): Promise<EstablishResult> {
   const [command, ...args] = adapter.command;
   if (command === undefined) return { ok: false, code: "E_ADAPTER", message: "adapter command is empty" };
+  if (isAborted(options.signal)) {
+    return { ok: false, code: "E_CANCELLED", message: "adapter startup cancelled" };
+  }
   let processHandle: ManagedProcess;
   try {
     processHandle = spawnManaged({
@@ -52,8 +61,9 @@ function establishStdio(
   const stdin = processHandle.child.stdin;
   const stdout = processHandle.child.stdout;
   if (stdin === null || stdout === null) {
-    void processHandle.signalGroup("SIGTERM");
-    return { ok: false, code: "E_ADAPTER", message: "adapter stdio is unavailable", process: processHandle };
+    const release = await releaseAdapterProcess(processHandle);
+    if (!release.clean) return cleanupFailure("adapter stdio is unavailable", processHandle, release.residual);
+    return { ok: false, code: "E_ADAPTER", message: "adapter stdio is unavailable" };
   }
   const client = new DapClient(streamsTransport(stdout, stdin, () => stdin.end()));
   return { ok: true, connection: { client, process: processHandle, descriptor } };
@@ -69,6 +79,9 @@ async function establishTcp(
   const baseArgs = stripListenArgs(args);
   let lastError = "adapter did not report a DAP endpoint";
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (isAborted(options.signal)) {
+      return { ok: false, code: "E_CANCELLED", message: "adapter startup cancelled" };
+    }
     const requestedPort = attempt === 0 ? 0 : await pickFreePort();
     let processHandle: ManagedProcess;
     try {
@@ -81,22 +94,41 @@ async function establishTcp(
     } catch (error) {
       return { ok: false, code: "E_ADAPTER", message: error instanceof Error ? error.message : String(error) };
     }
-    const endpoint = await waitForEndpoint(processHandle, requestedPort, options.endpointTimeoutMs ?? 10_000);
+    const endpoint = await waitForEndpoint(
+      processHandle,
+      requestedPort,
+      options.endpointTimeoutMs ?? 10_000,
+      options.signal,
+    );
     if (endpoint === undefined) {
-      const message = processHandle.hasExited
-        ? `adapter exited before reporting an endpoint: ${processHandle.stderrTail.trim().slice(0, 300)}`
-        : "adapter did not report a DAP endpoint";
+      const message = isAborted(options.signal)
+        ? "adapter startup cancelled"
+        : processHandle.hasExited
+          ? `adapter exited before reporting an endpoint: ${processHandle.stderrTail.trim().slice(0, 300)}`
+          : "adapter did not report a DAP endpoint";
+      const release = await releaseAdapterProcess(processHandle);
+      if (!release.clean) return cleanupFailure(message, processHandle, release.residual);
+      if (isAborted(options.signal)) return { ok: false, code: "E_CANCELLED", message };
       lastError = message;
-      void processHandle.signalGroup("SIGTERM");
       continue;
     }
     let socket;
     try {
-      socket = await connectLoopback(endpoint.port, options.socketReadyTimeoutMs ?? 5_000, endpoint.host);
+      socket = await connectLoopback(endpoint.port, options.socketReadyTimeoutMs ?? 5_000, endpoint.host, options.signal);
     } catch (error) {
-      lastError = error instanceof Error ? error.message : String(error);
-      void processHandle.signalGroup("SIGTERM");
+      const message = error instanceof Error ? error.message : String(error);
+      const release = await releaseAdapterProcess(processHandle);
+      if (!release.clean) return cleanupFailure(message, processHandle, release.residual);
+      if (isAborted(options.signal)) return { ok: false, code: "E_CANCELLED", message: "adapter startup cancelled" };
+      lastError = message;
       continue;
+    }
+    if (isAborted(options.signal)) {
+      socket.end();
+      socket.destroy();
+      const release = await releaseAdapterProcess(processHandle);
+      if (!release.clean) return cleanupFailure("adapter startup cancelled", processHandle, release.residual);
+      return { ok: false, code: "E_CANCELLED", message: "adapter startup cancelled" };
     }
     const close = (): void => {
       socket.end();
@@ -109,6 +141,28 @@ async function establishTcp(
     };
   }
   return { ok: false, code: "E_ADAPTER", message: lastError };
+}
+
+async function releaseAdapterProcess(processHandle: ManagedProcess): Promise<{ clean: boolean; residual: string[] }> {
+  const result = await terminateProcessGroup(processHandle, { termTimeoutMs: 2_000, killTimeoutMs: 2_000 });
+  let clean = result.clean;
+  if (!clean) {
+    // 子进程退出事件可能晚于信号回收，给父进程一次有限的 reaper 窗口。
+    await delay(200);
+    clean = !processHandle.isGroupAlive();
+  }
+  if (clean) return { clean: true, residual: [] };
+  return { clean: false, residual: [`adapter process group ${processHandle.pid} is still alive`] };
+}
+
+function cleanupFailure(message: string, processHandle: ManagedProcess, residual: string[]): EstablishResult {
+  return {
+    ok: false,
+    code: "E_CLEANUP_FAILED",
+    message: `${message}; ${residual.join("; ")}`,
+    process: processHandle,
+    residual,
+  };
 }
 
 function stripListenArgs(args: readonly string[]): string[] {
@@ -137,6 +191,7 @@ async function waitForEndpoint(
   processHandle: ManagedProcess,
   requestedPort: number,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<{ host: string; port: number } | undefined> {
   const { promise, resolve } = Promise.withResolvers<{ host: string; port: number } | undefined>();
   let text = "";
@@ -162,12 +217,22 @@ async function waitForEndpoint(
     resolve(parsed ?? (requestedPort !== 0 ? { host: "127.0.0.1", port: requestedPort } : undefined));
   }, timeoutMs);
   timer.unref?.();
+  const onAbort = (): void => {
+    cleanup();
+    resolve(undefined);
+  };
   const cleanup = (): void => {
     clearTimeout(timer);
     clearInterval(exit);
     processHandle.child.stdout?.off("data", onData);
     processHandle.child.stderr?.off("data", onData);
+    signal?.removeEventListener("abort", onAbort);
   };
+  if (isAborted(signal)) {
+    cleanup();
+    return undefined;
+  }
+  signal?.addEventListener("abort", onAbort, { once: true });
   processHandle.child.stdout?.on("data", onData);
   processHandle.child.stderr?.on("data", onData);
   processHandle.child.once("exit", () => {

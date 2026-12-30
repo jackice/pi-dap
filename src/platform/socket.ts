@@ -30,24 +30,52 @@ export async function createLoopbackListener(port = 0): Promise<Listener> {
   return promise;
 }
 
-export async function connectLoopback(port: number, timeoutMs = 5_000, host = "127.0.0.1"): Promise<Socket> {
+export async function connectLoopback(
+  port: number,
+  timeoutMs = 5_000,
+  host = "127.0.0.1",
+  signal?: AbortSignal,
+): Promise<Socket> {
+  if (signal?.aborted === true) throw new Error("connection cancelled");
   const { promise, resolve, reject } = Promise.withResolvers<Socket>();
   const socket = connect({ host, port });
+  let settled = false;
+  const finish = (): void => {
+    clearTimeout(timer);
+    socket.off("connect", onConnect);
+    socket.off("error", onError);
+    signal?.removeEventListener("abort", onAbort);
+  };
+  const onConnect = (): void => {
+    if (settled) return;
+    settled = true;
+    finish();
+    resolve(socket);
+  };
+  const onError = (error: Error): void => {
+    if (settled) return;
+    settled = true;
+    finish();
+    reject(error);
+  };
+  const onAbort = (): void => {
+    if (settled) return;
+    settled = true;
+    finish();
+    socket.destroy();
+    reject(new Error("connection cancelled"));
+  };
   const timer = setTimeout(() => {
+    if (settled) return;
+    settled = true;
+    finish();
     socket.destroy();
     reject(new Error(`timed out connecting to 127.0.0.1:${port}`));
   }, Math.max(1, timeoutMs));
   timer.unref?.();
-  socket.once("connect", () => {
-    clearTimeout(timer);
-    socket.off("error", onError);
-    resolve(socket);
-  });
-  const onError = (error: Error): void => {
-    clearTimeout(timer);
-    reject(error);
-  };
+  socket.once("connect", onConnect);
   socket.once("error", onError);
+  signal?.addEventListener("abort", onAbort, { once: true });
   return promise;
 }
 

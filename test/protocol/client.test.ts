@@ -57,6 +57,21 @@ describe("FrameReader", () => {
     small.dispose();
     hugeReader.dispose();
   });
+
+  it("removes all stream listeners on dispose, close and error", () => {
+    const events = ["data", "end", "close", "error"] as const;
+    for (const outcome of ["dispose", "end", "error"] as const) {
+      const stream = new PassThrough();
+      const reader = new FrameReader(stream);
+      reader.on("error", () => undefined);
+      reader.listen();
+      for (const event of events) expect(stream.listenerCount(event)).toBe(1);
+      if (outcome === "dispose") reader.dispose();
+      else if (outcome === "end") stream.emit("end");
+      else stream.emit("error", new Error("boom"));
+      for (const event of events) expect(stream.listenerCount(event), `${outcome}:${event}`).toBe(0);
+    }
+  });
 });
 
 interface Harness {
@@ -64,12 +79,14 @@ interface Harness {
   toClient: PassThrough;
   toAdapter: PassThrough;
   written: unknown[];
+  closeCount: { value: number };
 }
 
 function harness(options: ConstructorParameters<typeof DapClient>[1] = {}): Harness {
   const toClient = new PassThrough();
   const toAdapter = new PassThrough();
   const written: unknown[] = [];
+  const closeCount = { value: 0 };
   toAdapter.on("data", (chunk: Buffer) => {
     let rest = chunk;
     while (rest.length > 0) {
@@ -85,8 +102,13 @@ function harness(options: ConstructorParameters<typeof DapClient>[1] = {}): Harn
       rest = rest.subarray(start + length);
     }
   });
-  const client = new DapClient(streamsTransport(toClient, toAdapter), options);
-  return { client, toClient, toAdapter, written };
+  const client = new DapClient(
+    streamsTransport(toClient, toAdapter, () => {
+      closeCount.value += 1;
+    }),
+    options,
+  );
+  return { client, toClient, toAdapter, written, closeCount };
 }
 
 async function tick(): Promise<void> {
@@ -208,6 +230,19 @@ describe("DapClient", () => {
     await tick();
     expect(h.client.isClosed).toBe(true);
     expect(String(read<Error>(errors[0]).message)).toContain("invalid JSON");
+  });
+
+  it("closes the underlying transport once on protocol failure and preserves the error", async () => {
+    const h = harness();
+    const errors: unknown[] = [];
+    h.client.onClose((error) => errors.push(error));
+    h.toClient.write("Content-Length: 5\r\n\r\n{oops");
+    await tick();
+    expect(h.client.isClosed).toBe(true);
+    expect(h.closeCount.value).toBe(1);
+    expect(errors[0]).toMatchObject({ code: "E_PROTOCOL" });
+    h.client.dispose();
+    expect(h.closeCount.value).toBe(1);
   });
 });
 

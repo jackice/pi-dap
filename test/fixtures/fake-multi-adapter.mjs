@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 // 多连接 DAP fixture：根连接发送 startDebugging，第二个连接作为 child target。
+import { appendFileSync } from "node:fs";
 import { createServer } from "node:net";
 
 const port = Number(process.argv[process.argv.length - 2]);
 const host = process.argv[process.argv.length - 1];
+const modeArg = process.argv.slice(2).find((arg) => arg.startsWith("--mode="));
+const mode = modeArg === undefined ? "normal" : modeArg.slice("--mode=".length);
+const requestLog = process.env.PI_FAKE_REQUEST_LOG;
 const source = process.env.PI_FAKE_SOURCE ?? "/tmp/child.js";
 let connectionIndex = 0;
 let rootWrite;
@@ -11,6 +15,10 @@ let rootSeq = 1;
 let parentWrite;
 let childWrite;
 let breakpoints = [];
+let manyResponses = 0;
+let manyAccepted = 0;
+let manyReady = 0;
+let manySettled = false;
 
 function send(write, frame) {
   const body = Buffer.from(JSON.stringify(frame), "utf8");
@@ -21,8 +29,37 @@ function response(write, request, body) {
   send(write, { seq: 1, type: "response", request_seq: request.seq, success: true, command: request.command, ...(body === undefined ? {} : { body }) });
 }
 
+function errorResponse(write, request, message) {
+  send(write, { seq: 1, type: "response", request_seq: request.seq, success: false, command: request.command, message });
+}
+
 function event(write, event, body) {
   send(write, { seq: 1, type: "event", event, ...(body === undefined ? {} : { body }) });
+}
+
+function marker(text) {
+  if (rootWrite !== undefined) event(rootWrite, "output", { category: "telemetry", output: `marker:${text}\n` });
+}
+
+function sendStartDebugging(id, name) {
+  if (rootWrite === undefined) return;
+  send(rootWrite, {
+    seq: rootSeq++,
+    type: "request",
+    command: "startDebugging",
+    arguments: {
+      request: "launch",
+      configuration: { type: "pwa-node", name, __pendingTargetId: id },
+    },
+  });
+}
+
+function checkManySettled() {
+  if (mode !== "many-children" || manySettled || manyResponses < 6) return;
+  if (manyReady >= manyAccepted) {
+    manySettled = true;
+    marker("many-children-settled");
+  }
 }
 
 function attach(socket, role) {
@@ -36,6 +73,8 @@ function attach(socket, role) {
   else if (role === "parent") parentWrite = write;
   else childWrite = write;
   const isRoot = role === "root";
+  socket.on("error", () => undefined);
+  if (!isRoot) marker(`child-connected:${role}`);
   socket.on("data", (chunk) => {
     buffer = Buffer.concat([buffer, chunk]);
     for (;;) {
@@ -49,27 +88,55 @@ function attach(socket, role) {
       if (buffer.length < start + length) return;
       const message = JSON.parse(buffer.subarray(start, start + length).toString("utf8"));
       buffer = buffer.subarray(start + length);
-      if (message.type === "response") continue;
+      if (message.type === "response") {
+        if (mode === "many-children" && message.command === "startDebugging") {
+          manyResponses += 1;
+          if (message.success === true) manyAccepted += 1;
+          checkManySettled();
+        }
+        continue;
+      }
       handle(message, write, role);
     }
   });
 }
 
 function handle(request, write, role) {
+  if (requestLog !== undefined) {
+    appendFileSync(requestLog, `${JSON.stringify({ command: request.command, arguments: request.arguments })}\n`);
+  }
   const isRoot = role === "root";
   const isWorker = role === "worker";
   switch (request.command) {
-    case "initialize":
-      response(write, request, {
+    case "initialize": {
+      const capabilities = {
         supportsConfigurationDoneRequest: true,
+        supportsTerminateRequest: true,
         supportsVariablePaging: true,
         supportsStartDebuggingRequest: true,
         supportsDelayedStackTraceLoading: true,
-      });
+      };
+      if (!isRoot && mode === "child-init-fail") {
+        errorResponse(write, request, "child initialize failed");
+        marker(`child-init-fail:${role}`);
+        return;
+      }
+      if (!isRoot && mode === "slow-child-init") {
+        marker(`child-init:${role}`);
+        setTimeout(() => response(write, request, capabilities), 300);
+        return;
+      }
+      response(write, request, capabilities);
       return;
+    }
     case "launch":
     case "attach":
       response(write, request, {});
+      if (!isRoot && mode === "slow-child-launch") {
+        marker(`child-launch:${role}`);
+        setTimeout(() => event(write, "initialized", {}), 300);
+        return;
+      }
       event(write, "initialized", {});
       if (isWorker) {
         setTimeout(() => {
@@ -88,28 +155,27 @@ function handle(request, write, role) {
       return;
     case "configurationDone":
       response(write, request, {});
+      if (!isRoot) {
+        if (mode === "many-children") {
+          manyReady += 1;
+          checkManySettled();
+        }
+        return;
+      }
       if (isRoot) {
-        setTimeout(() => {
-          send(rootWrite, {
-            seq: 1000,
-            type: "request",
-            command: "startDebugging",
-            arguments: {
-              request: "launch",
-              configuration: { type: "pwa-node", name: "parent", __pendingTargetId: "parent-1" },
-            },
-          });
+        if (mode === "many-children") {
           setTimeout(() => {
-            send(rootWrite, {
-              seq: 1001,
-              type: "request",
-              command: "startDebugging",
-              arguments: {
-                request: "launch",
-                configuration: { type: "pwa-node", name: "worker", __pendingTargetId: "worker-1" },
-              },
-            });
-          }, 120);
+            for (let index = 1; index <= 6; index += 1) sendStartDebugging(`bulk-${index}`, `bulk-${index}`);
+          }, 20);
+          return;
+        }
+        if (mode === "slow-child-init" || mode === "slow-child-launch" || mode === "child-init-fail") {
+          setTimeout(() => sendStartDebugging("single-1", "single"), 20);
+          return;
+        }
+        setTimeout(() => {
+          sendStartDebugging("parent-1", "parent");
+          setTimeout(() => sendStartDebugging("worker-1", "worker"), 120);
         }, 20);
       }
       return;

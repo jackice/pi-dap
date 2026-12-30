@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // 确定性 DAP 适配器 fixture：覆盖握手、断点、控制、反向请求、输出与清理路径。
+import { appendFileSync } from "node:fs";
 import { createServer } from "node:net";
 
 const argv = process.argv.slice(2);
@@ -7,6 +8,7 @@ const modeArg = argv.find((arg) => arg.startsWith("--mode="));
 const mode = modeArg === undefined ? "normal" : modeArg.slice("--mode=".length);
 const listenArg = argv.find((arg) => arg.startsWith("--listen="));
 const programArg = argv.find((arg) => arg.startsWith("--program="));
+const requestLog = process.env.PI_FAKE_REQUEST_LOG;
 const state = {
   seq: 0,
   launched: false,
@@ -44,8 +46,8 @@ function schedule(fn, ms = 5) {
 }
 
 const handlers = {
-  initialize() {
-    return {
+  initialize(request) {
+    const body = {
       supportsConfigurationDoneRequest: true,
       supportsTerminateRequest: true,
       supportsVariablePaging: true,
@@ -53,6 +55,11 @@ const handlers = {
       supportsInvalidatedEvent: true,
       exceptionBreakpointFilters: [],
     };
+    if (mode === "slow-initialize") {
+      schedule(() => respond(request, body), 2_000);
+      return "defer";
+    }
+    return body;
   },
   launch(request) {
     state.launched = true;
@@ -138,6 +145,10 @@ const handlers = {
         column: 1,
       });
     }
+    if (mode === "slow-query") {
+      schedule(() => respond(request, { stackFrames: frames, totalFrames: total }), 500);
+      return;
+    }
     respond(request, { stackFrames: frames, totalFrames: total });
   },
   scopes(request) {
@@ -165,7 +176,7 @@ const handlers = {
   },
   evaluate(request) {
     const expression = request.arguments?.expression ?? "";
-    const delay = mode === "slow-eval" ? 200 : 0;
+    const delay = mode === "slow-eval" ? 200 : mode === "slow-query" ? 500 : 0;
     schedule(() => {
       respond(request, { result: expression.includes("boom") ? "0" : "42", type: "int", variablesReference: 0 });
       if (expression.includes("side-effect")) {
@@ -250,7 +261,12 @@ function handleFrame(message) {
     }
     return;
   }
-  if (message.type === "request") handle(message);
+  if (message.type === "request") {
+    if (requestLog !== undefined) {
+      appendFileSync(requestLog, `${JSON.stringify({ command: message.command, arguments: message.arguments })}\n`);
+    }
+    handle(message);
+  }
 }
 
 function attachStream(stream) {

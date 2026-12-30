@@ -88,10 +88,10 @@ export class DapClient {
     this.reader = new FrameReader(transport.readable, options.frameLimits ?? {});
     this.writer = new FrameWriter(transport.writable, options.frameLimits ?? {});
     this.reader.on("frame", (frame) => this.handleFrame(frame));
-    this.reader.on("close", () => this.fail(new ProtocolError("E_DISPOSED", "transport closed")));
-    this.reader.on("error", (error: Error) => this.fail(new ProtocolError("E_PROTOCOL", error.message)));
-    this.reader.on("protocolError", (error: FrameProtocolError) => this.fail(new ProtocolError("E_PROTOCOL", error.message)));
-    this.writer.on("error", (error) => this.fail(new ProtocolError("E_PROTOCOL", `write failed: ${error.message}`)));
+    this.reader.on("close", () => this.shutdown(new ProtocolError("E_DISPOSED", "transport closed")));
+    this.reader.on("error", (error: Error) => this.shutdown(new ProtocolError("E_PROTOCOL", error.message)));
+    this.reader.on("protocolError", (error: FrameProtocolError) => this.shutdown(new ProtocolError("E_PROTOCOL", error.message)));
+    this.writer.on("error", (error) => this.shutdown(new ProtocolError("E_PROTOCOL", `write failed: ${error.message}`)));
     this.reader.listen();
   }
 
@@ -155,29 +155,7 @@ export class DapClient {
   }
 
   dispose(): void {
-    if (this.closed) return;
-    this.closed = true;
-    this.closeError = new ProtocolError("E_DISPOSED", "client disposed");
-    for (const [seq, pending] of this.pending) {
-      pending.cleanup();
-      clearTimeout(pending.timer);
-      pending.reject(this.closeError);
-      this.pending.delete(seq);
-    }
-    this.reader.dispose();
-    try {
-      this.writer.end();
-    } catch {
-      // 传输已损坏时关闭失败不影响清理。
-    }
-    try {
-      this.transport.close();
-    } catch {
-      // 同上。
-    }
-    for (const listener of this.closeListeners) listener(this.closeError);
-    this.eventListeners.clear();
-    this.closeListeners.clear();
+    this.shutdown(new ProtocolError("E_DISPOSED", "client disposed"));
   }
 
   private settle(seq: number, error?: ProtocolError, body?: unknown): void {
@@ -261,10 +239,10 @@ export class DapClient {
     }
   }
 
-  private fail(error: ProtocolError): void {
+  private shutdown(error: ProtocolError): void {
     if (this.closed) return;
-    this.closeError = error;
     this.closed = true;
+    this.closeError = error;
     for (const [seq, pending] of this.pending) {
       pending.cleanup();
       clearTimeout(pending.timer);
@@ -272,9 +250,20 @@ export class DapClient {
       this.pending.delete(seq);
     }
     this.reader.dispose();
-    for (const listener of this.closeListeners) listener(error);
-    this.eventListeners.clear();
+    try {
+      this.writer.end();
+    } catch {
+      // 传输已损坏时关闭失败不影响清理。
+    }
+    try {
+      this.transport.close();
+    } catch {
+      // 同上。
+    }
+    const listeners = [...this.closeListeners];
     this.closeListeners.clear();
+    this.eventListeners.clear();
+    for (const listener of listeners) listener(error);
   }
 }
 

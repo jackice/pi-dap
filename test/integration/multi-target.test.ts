@@ -8,6 +8,56 @@ import { DebugSession } from "../../src/core/session.js";
 const fixture = fileURLToPath(new URL("../fixtures/fake-multi-adapter.mjs", import.meta.url));
 const source = "/tmp/child.js";
 
+interface SessionInternals {
+  children: Map<string, unknown>;
+  pendingChildren: Map<string, unknown>;
+}
+
+function childState(session: DebugSession): SessionInternals {
+  // 集成测试需要核对在途与已登记子会话表，避免仅凭最终线程数误判竞态。
+  return session as unknown as SessionInternals;
+}
+
+async function createModeSession(mode: string): Promise<DebugSession> {
+  const resolved: ResolvedAdapter = {
+    id: "node",
+    command: [process.execPath, fixture, `--mode=${mode}`],
+    source: "config",
+  };
+  const connection = await establishConnection(resolved, { cwd: "/tmp" });
+  if (!connection.ok) throw new Error(connection.message);
+  process.env.PI_FAKE_SOURCE = source;
+  return new DebugSession({
+    identity: { owner: `multi-${mode}`, id: `multi-${mode}`, generation: 1, root: "/tmp" },
+    adapter: resolved,
+    descriptor: adapterFor("node"),
+    client: connection.connection.client,
+    ...(connection.connection.process === undefined ? {} : { process: connection.connection.process }),
+    ...(connection.connection.endpoint === undefined ? {} : { endpoint: connection.connection.endpoint }),
+    startupTimeoutMs: 10_000,
+  });
+}
+
+function outputText(session: DebugSession): string {
+  return session.output.read(0, 64 * 1024).chunks.map((chunk) => chunk.text).join("");
+}
+
+async function launchRoot(session: DebugSession): Promise<void> {
+  const launched = await session.startLaunch({
+    program: "/tmp/app.js",
+    args: [],
+    cwd: "/tmp",
+    stopOnEntry: true,
+    breakpoints: {},
+  });
+  expect(launched.status, JSON.stringify(launched)).toBe("ok");
+}
+
+async function settleCleaned(session: DebugSession): Promise<void> {
+  await session.requestCleanup("test");
+  session.dispose();
+}
+
 describe("multi-target child registry", () => {
   it("tracks a secondary child target and routes stack/variables to it", async () => {
     const resolved: ResolvedAdapter = { id: "node", command: [process.execPath, fixture], source: "config" };
@@ -61,3 +111,81 @@ async function waitUntil(predicate: () => boolean | Promise<boolean>, timeoutMs:
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+describe("child target lifecycle", () => {
+  it("caps concurrent startDebugging requests including pending children", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    const session = await createModeSession("many-children");
+    try {
+      await launchRoot(session);
+      await waitUntil(() => outputText(session).includes("marker:many-children-settled"), 10_000);
+      const threads = await session.getThreads();
+      expect(threads.data?.length).toBe(4);
+      expect(childState(session).children.size).toBe(3);
+      expect(childState(session).pendingChildren.size).toBe(0);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await settleCleaned(session);
+    }
+  }, 30_000);
+
+  it("drains a pending child initialize during cleanup without late registration", async () => {
+    const session = await createModeSession("slow-child-init");
+    try {
+      await launchRoot(session);
+      await waitUntil(() => outputText(session).includes("marker:child-init:"), 5_000);
+      expect(childState(session).pendingChildren.size).toBe(1);
+      const cleanup = await session.requestCleanup("test");
+      expect(cleanup.residual).toEqual([]);
+      // 等待 fixture 中 300ms 迟到的 initialize 响应窗口，确认没有清理后登记。
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(childState(session).children.size).toBe(0);
+      expect(childState(session).pendingChildren.size).toBe(0);
+    } finally {
+      await settleCleaned(session);
+    }
+  }, 30_000);
+
+  it("drains a child in launch stage during cleanup without late registration", async () => {
+    const session = await createModeSession("slow-child-launch");
+    try {
+      await launchRoot(session);
+      await waitUntil(() => outputText(session).includes("marker:child-launch:"), 5_000);
+      const cleanup = await session.requestCleanup("test");
+      expect(cleanup.residual).toEqual([]);
+      // 等待 fixture 中 300ms 迟到的 initialized 事件窗口，确认没有清理后登记。
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(childState(session).children.size).toBe(0);
+      expect(childState(session).pendingChildren.size).toBe(0);
+    } finally {
+      await settleCleaned(session);
+    }
+  }, 30_000);
+
+  it("reports child initialize failure without an unhandled rejection", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on("unhandledRejection", onUnhandled);
+    const session = await createModeSession("child-init-fail");
+    try {
+      await launchRoot(session);
+      await waitUntil(() => outputText(session).includes("marker:child-init-fail:"), 5_000);
+      await waitUntil(() => childState(session).pendingChildren.size === 0, 2_000);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(unhandled).toEqual([]);
+      expect(childState(session).children.size).toBe(0);
+      const cleanup = await session.requestCleanup("test");
+      expect(cleanup.residual).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      await settleCleaned(session);
+    }
+  }, 30_000);
+});

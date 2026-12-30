@@ -13,9 +13,10 @@ import { formatResult } from "../core/format.js";
 import { canonicalize } from "../core/paths.js";
 import { DebugPolicy, identityKey } from "../core/policy.js";
 import { buildDetails, buildPendingDetails } from "../core/result-details.js";
+import { isAborted } from "../platform/abort.js";
 import { HARD_OUTPUT_BYTES, boundText } from "../core/result.js";
 import { DebugService } from "../core/service.js";
-import type { DebugResult } from "../core/types.js";
+import { failed, type DebugResult } from "../core/types.js";
 import { renderDebugCall, renderDebugResult } from "./renderer.js";
 
 const DEBUG_TOOL = "debug";
@@ -415,29 +416,26 @@ class Bridge {
     }
 
     const startedAt = performance.now();
-    let result = await this.dispatch(service, input);
+    let result = await this.dispatch(service, input, signal);
     if (result.status === "denied" && result.code === "E_AUTH_REQUIRED") {
-      result = await this.approveAndRetry(service, input, ctx, result);
+      result = await this.approveAndRetry(service, input, ctx, result, signal);
     }
     const elapsed = Math.round(performance.now() - startedAt);
     const text = boundText(formatResult(input.action, result, root), HARD_OUTPUT_BYTES).text;
     const details = buildDetails(input.action, result, elapsed, this.config.ui);
-    const isError = result.status === "error" || result.status === "denied" || result.status === "unsupported" || result.status === "unavailable";
-    if (signal?.aborted === true) {
-      void service.terminate();
-      return {
-        content: [{ type: "text", text: boundText(`${text}\ncancelled: the operation was aborted`, HARD_OUTPUT_BYTES).text }],
-        details: details ?? undefined,
-        isError: true,
-      };
-    }
+    const isError =
+      result.status === "error" ||
+      result.status === "denied" ||
+      result.status === "unsupported" ||
+      result.status === "unavailable" ||
+      result.status === "cancelled";
     return { content: [{ type: "text", text }], details: details ?? undefined, ...(isError ? { isError: true } : {}) };
   }
 
-  private async dispatch(service: DebugService, input: DebugToolInput): Promise<DebugResult<unknown>> {
-    if (input.action === "launch") return service.launch(input);
-    if (input.action === "attach") return service.attach(input, { mode: "preauthorized" });
-    return service.execute(input);
+  private async dispatch(service: DebugService, input: DebugToolInput, signal?: AbortSignal): Promise<DebugResult<unknown>> {
+    if (input.action === "launch") return service.launch(input, signal);
+    if (input.action === "attach") return service.attach(input, { mode: "preauthorized" }, signal);
+    return service.execute(input, signal);
   }
 
   private async approveAndRetry(
@@ -445,7 +443,9 @@ class Bridge {
     input: DebugToolInput,
     ctx: ExtensionToolContext,
     first: DebugResult<unknown>,
+    signal?: AbortSignal,
   ): Promise<DebugResult<unknown>> {
+    if (isAborted(signal)) return this.cancelledResult(service);
     if (input.action === "evaluate") {
       if (!ctx.hasUI) return first;
       const approved = await ctx.ui.confirm(
@@ -453,8 +453,9 @@ class Bridge {
         "Evaluate an expression in the paused target? Expressions may have side effects.",
       );
       if (!approved) return first;
+      if (isAborted(signal)) return this.cancelledResult(service);
       this.policy.authorizeEvaluate(service.generation);
-      return service.execute(input);
+      return service.execute(input, signal);
     }
     if (input.action === "attach") {
       if (!ctx.hasUI) return first;
@@ -467,6 +468,7 @@ class Bridge {
         `Attach to profile ${profileName} (${profile.host}:${profile.port})? External targets are never signalled.`,
       );
       if (!approved) return first;
+      if (isAborted(signal)) return this.cancelledResult(service);
       this.policy.authorizeAttach({
         owner: this.owner,
         scopeId: this.policy.currentScope ?? "",
@@ -476,9 +478,14 @@ class Bridge {
         targetKey: targetKeyFor(profile),
         ...(profile.connectionRef === undefined ? {} : { connectionRef: profile.connectionRef }),
       });
-      return service.attach(input, { mode: "interactive" });
+      return service.attach(input, { mode: "interactive" }, signal);
     }
     return first;
+  }
+
+  private cancelledResult(service: DebugService): DebugResult<unknown> {
+    const state = service.session?.state ?? (service.residueDiagnostic() === undefined ? "terminated" : "cleanup_failed");
+    return failed("cancelled", state, "E_CANCELLED", ["operation cancelled"]);
   }
 
   private async revokeAndCleanup(reason: string): Promise<void> {

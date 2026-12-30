@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { DapClient, ProtocolError, streamsTransport } from "../protocol/client.js";
+import { isAborted } from "../platform/abort.js";
 import { connectLoopback } from "../platform/socket.js";
 import type { AdapterDescriptor } from "../adapters/registry.js";
 import type { ResolvedAdapter } from "../adapters/resolve.js";
@@ -52,6 +53,12 @@ interface ChildTarget {
   allThreadsStopped: boolean;
   threads: Map<number, ThreadInfo>;
   location?: SourceLocation;
+}
+
+interface PendingChild {
+  id: string;
+  controller: AbortController;
+  promise: Promise<void>;
 }
 
 export interface CleanupResult {
@@ -136,6 +143,8 @@ export class DebugSession {
   private rootClient: DapClient;
   private rootPromoted = false;
   private readonly children = new Map<string, ChildTarget>();
+  private readonly pendingChildren = new Map<string, PendingChild>();
+  private nextChildId = 0;
   private readonly threadDirectory = new Map<number, { targetId?: string; raw: number }>();
   private readonly syntheticThreads = new Map<string, number>();
   private nextSyntheticThreadId = 100_000;
@@ -186,7 +195,11 @@ export class DebugSession {
 
   // ---------------------------------------------------------------- lifecycle
 
-  async startLaunch(handshake: LaunchHandshake, pathMapping?: CompiledPathMapping): Promise<DebugResult<SessionSnapshot>> {
+  async startLaunch(
+    handshake: LaunchHandshake,
+    pathMapping?: CompiledPathMapping,
+    signal?: AbortSignal,
+  ): Promise<DebugResult<SessionSnapshot>> {
     this.program = handshake.program;
     this.pathMapping = pathMapping;
     return this.handshake("launch", this.descriptor.launchArguments({
@@ -196,18 +209,24 @@ export class DebugSession {
       stopOnEntry: handshake.stopOnEntry,
       pathMappings: handshake.pathRules ?? [],
       ...(handshake.java === undefined ? {} : { java: handshake.java }),
-    }), handshake.breakpoints);
+    }), handshake.breakpoints, signal);
   }
 
-  async startAttach(handshake: AttachHandshake, attachArgs: Record<string, unknown>, pathMapping?: CompiledPathMapping): Promise<DebugResult<SessionSnapshot>> {
+  async startAttach(
+    handshake: AttachHandshake,
+    attachArgs: Record<string, unknown>,
+    pathMapping?: CompiledPathMapping,
+    signal?: AbortSignal,
+  ): Promise<DebugResult<SessionSnapshot>> {
     this.pathMapping = pathMapping;
-    return this.handshake("attach", attachArgs, handshake.breakpoints);
+    return this.handshake("attach", attachArgs, handshake.breakpoints, signal);
   }
 
   private async handshake(
     mode: "launch" | "attach",
     args: Record<string, unknown>,
     initial: Readonly<Record<string, readonly number[]>>,
+    signal?: AbortSignal,
   ): Promise<DebugResult<SessionSnapshot>> {
     this.breakpoints.replace(initial);
     this.startArguments = args;
@@ -221,6 +240,7 @@ export class DebugSession {
     };
     this.events.on("initialized", onInitialized);
     try {
+      if (isAborted(signal)) return await this.cancelHandshake();
       try {
         const body = await this.client.request<Record<string, unknown>>(
           "initialize",
@@ -237,17 +257,21 @@ export class DebugSession {
             supportsRunInTerminalRequest: false,
             supportsStartDebuggingRequest: this.descriptor.clientCapabilities?.["supportsStartDebuggingRequest"] === true,
           },
-          { timeoutMs: Math.min(10_000, remaining(deadline)) },
+          requestOptions(Math.min(10_000, remaining(deadline)), signal),
         );
         this.capabilities = readCapabilities(body);
         this.transition("configuring");
       } catch (error) {
-        return this.handshakeFailure(error);
+        return await this.handshakeFailure(error);
       }
+      if (isAborted(signal)) return await this.cancelHandshake();
 
-      const startRequest = this.client.request(mode, args, {
-        timeoutMs: Math.max(1, Math.min(this.startupTimeoutMs, remaining(deadline))),
-      });
+      const startRequest = this.client.request(
+        mode,
+        args,
+        requestOptions(Math.max(1, Math.min(this.startupTimeoutMs, remaining(deadline))), signal),
+      );
+      void startRequest.catch(() => undefined);
       // launch/attach 的响应可能等到 configurationDone 之后才到，因此先并行等 initialized。
       try {
         await Promise.race([
@@ -258,34 +282,44 @@ export class DebugSession {
       } catch {
         // 响应失败在下面统一处理。
       }
+      if (isAborted(signal)) {
+        await settle(startRequest);
+        return await this.cancelHandshake();
+      }
 
       try {
-        await this.configureBreakpoints();
+        await this.configureBreakpoints(signal);
       } catch (error) {
-        return this.handshakeFailure(error);
+        return await this.handshakeFailure(error);
       }
 
       const response = await settle(startRequest);
       if (!response.ok) {
-        const error = response.error;
+        if (isCancelledError(response.error)) return await this.cancelHandshake();
         await this.requestCleanup("handshake failure");
-        return failed("error", this.stateValue, "E_HANDSHAKE", [error.message]);
+        return failed("error", this.stateValue, "E_HANDSHAKE", [response.error.message]);
       }
+      if (isAborted(signal)) return await this.cancelHandshake();
       this.transitionAfterHandshake();
       await this.settleInitialStop(deadline);
+      if (isAborted(signal)) return await this.cancelHandshake();
       return ok(this.stateValue, this.snapshot());
     } finally {
       this.events.off("initialized", onInitialized);
     }
   }
 
-  private async configureBreakpoints(): Promise<void> {
+  private async configureBreakpoints(signal?: AbortSignal): Promise<void> {
     const configured = this.capabilities["supportsConfigurationDoneRequest"] === true;
-    await this.rpc("setExceptionBreakpoints", { filters: [] }, { timeoutMs: 10_000 }).catch(() => undefined);
+    if (isAborted(signal)) throw new ProtocolError("E_CANCELLED", "operation cancelled");
+    await this.rpc("setExceptionBreakpoints", { filters: [] }, requestOptions(10_000, signal)).catch((error) => {
+      if (isCancelledError(error)) throw error;
+    });
+    if (isAborted(signal)) throw new ProtocolError("E_CANCELLED", "operation cancelled");
     for (const path of this.breakpoints.files()) {
-      await this.sendBreakpoints(path, this.breakpoints.currentRevision);
+      await this.sendBreakpoints(path, this.breakpoints.currentRevision, signal);
     }
-    if (configured) await this.rpc("configurationDone", {}, { timeoutMs: 10_000 });
+    if (configured) await this.rpc("configurationDone", {}, requestOptions(10_000, signal));
   }
 
   private transitionAfterHandshake(): void {
@@ -311,24 +345,33 @@ export class DebugSession {
     }
   }
 
-  private handshakeFailure(error: unknown): DebugResult<SessionSnapshot> {
+  private async handshakeFailure(error: unknown): Promise<DebugResult<SessionSnapshot>> {
+    if (isCancelledError(error)) return this.cancelHandshake();
     this.transition("failed");
     void this.requestCleanup("handshake failure");
     const message = error instanceof Error ? error.message : String(error);
     return failed("error", this.stateValue, "E_HANDSHAKE", [message]);
   }
 
-  // ------------------------------------------------------------------ actions
-
-  async setBreakpoint(path: string, line: number): Promise<DebugResult<BreakpointInfo>> {
-    const result = this.breakpoints.set(path, line);
-    if (!result.ok) return failed("error", this.stateValue, result.code, [result.message]);
-    return this.pushBreakpoints(path, result.revision, line);
+  private async cancelHandshake(): Promise<DebugResult<SessionSnapshot>> {
+    const cleanup = await this.requestCleanup("operation cancelled");
+    if (cleanup.adapter === "failed" || cleanup.target === "failed" || cleanup.residual.length > 0) {
+      return failed("error", this.stateValue, "E_CLEANUP_FAILED", cleanup.residual);
+    }
+    return failed("cancelled", this.stateValue, "E_CANCELLED", ["operation cancelled"]);
   }
 
-  async removeBreakpoint(path: string, line: number): Promise<DebugResult<BreakpointInfo[]>> {
+  // ------------------------------------------------------------------ actions
+
+  async setBreakpoint(path: string, line: number, signal?: AbortSignal): Promise<DebugResult<BreakpointInfo>> {
+    const result = this.breakpoints.set(path, line);
+    if (!result.ok) return failed("error", this.stateValue, result.code, [result.message]);
+    return this.pushBreakpoints(path, result.revision, line, signal);
+  }
+
+  async removeBreakpoint(path: string, line: number, signal?: AbortSignal): Promise<DebugResult<BreakpointInfo[]>> {
     const result = this.breakpoints.remove(path, line);
-    const push = await this.pushBreakpoints(path, result.revision, line);
+    const push = await this.pushBreakpoints(path, result.revision, line, signal);
     if (push.status !== "ok") {
       return {
         status: push.status,
@@ -340,9 +383,9 @@ export class DebugSession {
     return ok(this.stateValue, this.breakpoints.lines(path).map((requested) => this.describeBreakpoint(path, requested)));
   }
 
-  async syncBreakpoints(path: string): Promise<DebugResult<BreakpointInfo[]>> {
+  async syncBreakpoints(path: string, signal?: AbortSignal): Promise<DebugResult<BreakpointInfo[]>> {
     const revision = this.breakpoints.currentRevision;
-    const result = await this.pushBreakpoints(path, revision, undefined);
+    const result = await this.pushBreakpoints(path, revision, undefined, signal);
     if (result.status !== "ok") {
       return {
         status: result.status,
@@ -354,25 +397,32 @@ export class DebugSession {
     return ok(this.stateValue, this.breakpoints.lines(path).map((requested) => this.describeBreakpoint(path, requested)));
   }
 
-  private async pushBreakpoints(path: string, revision: number, line: number | undefined): Promise<DebugResult<BreakpointInfo>> {
+  private async pushBreakpoints(
+    path: string,
+    revision: number,
+    line: number | undefined,
+    signal?: AbortSignal,
+  ): Promise<DebugResult<BreakpointInfo>> {
     if (!this.isControlAvailable()) {
       this.breakpoints.markUnknown(path);
       return failed("unavailable", this.stateValue, "E_STATE", ["session is not accepting control requests"]);
     }
     try {
-      const body = await this.sendBreakpoints(path, revision);
+      const body = await this.sendBreakpoints(path, revision, signal);
       const info = line === undefined
         ? this.describeBreakpoint(path, 0)
         : body.find((breakpoint) => breakpoint.requestedLine === line) ?? this.describeBreakpoint(path, line);
       return ok(this.stateValue, info);
     } catch (error) {
       this.breakpoints.markUnknown(path);
+      if (isCancelledError(error)) return this.cancelledResult();
       const message = error instanceof Error ? error.message : String(error);
       return failed("error", this.stateValue, "E_BREAKPOINT", [message]);
     }
   }
 
-  private async sendBreakpoints(path: string, revision: number): Promise<BreakpointInfo[]> {
+  private async sendBreakpoints(path: string, revision: number, signal?: AbortSignal): Promise<BreakpointInfo[]> {
+    if (isAborted(signal)) throw new ProtocolError("E_CANCELLED", "operation cancelled");
     const breakpoints = this.breakpoints.lines(path);
     const remotePath = this.pathMapping?.toRemote(path) ?? path;
     const targets: (string | undefined)[] = [undefined, ...this.children.keys()];
@@ -386,10 +436,11 @@ export class DebugSession {
             breakpoints: breakpoints.map((line) => ({ line })),
             sourceModified: this.sourceChanged,
           },
-          { timeoutMs: this.requestTimeoutMs },
+          requestOptions(this.requestTimeoutMs, signal),
         ),
       ),
     );
+    if (isAborted(signal)) throw new ProtocolError("E_CANCELLED", "operation cancelled");
     const success = results.find((entry): entry is PromiseFulfilledResult<{ breakpoints?: unknown[] }> => entry.status === "fulfilled");
     if (success === undefined) {
       const failure = results.find((entry): entry is PromiseRejectedResult => entry.status === "rejected");
@@ -415,10 +466,15 @@ export class DebugSession {
     return confirmed ?? { path, requestedLine, verified: false, message: "not yet confirmed by adapter" };
   }
 
-  async resume(action: "continue" | "step_in" | "step_over" | "step_out" | "pause", thread: number | undefined): Promise<DebugResult<{ threads: ThreadInfo[]; location?: SourceLocation }>> {
+  async resume(
+    action: "continue" | "step_in" | "step_over" | "step_out" | "pause",
+    thread: number | undefined,
+    signal?: AbortSignal,
+  ): Promise<DebugResult<{ threads: ThreadInfo[]; location?: SourceLocation }>> {
     if (!this.isControlAvailable()) {
       return failed("unavailable", this.stateValue, "E_STATE", ["session is not accepting control requests"]);
     }
+    if (isAborted(signal)) return this.cancelledResult();
     const selection = this.selectThread(thread, action === "pause" ? "running" : "stopped");
     if (!selection.ok) return failed(selection.code === "E_THREAD_REQUIRED" ? "partial" : "error", this.stateValue, selection.code, [selection.message]);
     const command = action === "continue" ? "continue" : action === "pause" ? "pause" : action.replace("_", "");
@@ -426,12 +482,13 @@ export class DebugSession {
     const seqBefore = this.eventSeq;
     if (action !== "pause") this.handles.invalidate();
     try {
-      await this.rpcFor(selection.targetId, command, body, { timeoutMs: 10_000 });
+      await this.rpcFor(selection.targetId, command, body, requestOptions(10_000, signal));
     } catch (error) {
       const protocol = error instanceof ProtocolError ? error : undefined;
       if (protocol?.code === "E_SERVER") {
         return failed("error", this.stateValue, "E_CONTROL", [protocol.message]);
       }
+      if (protocol?.code === "E_CANCELLED") return this.cancelledResult();
       this.transition("unknown");
       return failed("timeout", "unknown", "E_CONTROL_UNKNOWN", [protocol?.message ?? String(error)]);
     }
@@ -453,12 +510,13 @@ export class DebugSession {
     return ok(this.stateValue, data);
   }
 
-  async getThreads(): Promise<DebugResult<ThreadInfo[]>> {
+  async getThreads(signal?: AbortSignal): Promise<DebugResult<ThreadInfo[]>> {
     if (!this.isAlive()) return failed("unavailable", this.stateValue, "E_STATE", ["no live debug session"]);
+    if (isAborted(signal)) return this.cancelledResult();
     const directory = new Map<number, { targetId?: string; raw: number }>();
     const threads: ThreadInfo[] = [];
     try {
-      const body = await this.rootClient.request<{ threads?: unknown[] }>("threads", {}, { timeoutMs: 10_000 });
+      const body = await this.rootClient.request<{ threads?: unknown[] }>("threads", {}, requestOptions(10_000, signal));
       const raw = Array.isArray(body?.threads) ? body.threads : [];
       for (const entry of raw.slice(0, MAX_THREAD_LIMIT)) {
         if (!isObject(entry) || typeof entry.id !== "number") continue;
@@ -472,12 +530,14 @@ export class DebugSession {
         this.threads.set(entry.id, info);
         directory.set(entry.id, { raw: entry.id });
       }
-    } catch {
+    } catch (error) {
+      if (isCancelledError(error)) return this.cancelledResult();
       // 根目标不可查询时仍可列出子目标。
     }
     for (const [targetId, target] of this.children) {
+      if (isAborted(signal)) return this.cancelledResult();
       try {
-        const body = await target.client.request<{ threads?: unknown[] }>("threads", {}, { timeoutMs: 5_000 });
+        const body = await target.client.request<{ threads?: unknown[] }>("threads", {}, requestOptions(5_000, signal));
         const raw = Array.isArray(body?.threads) ? body.threads : [];
         for (const entry of raw) {
           if (!isObject(entry) || typeof entry.id !== "number") continue;
@@ -496,7 +556,8 @@ export class DebugSession {
           });
           directory.set(synthetic, { targetId, raw: entry.id });
         }
-      } catch {
+      } catch (error) {
+        if (isCancelledError(error)) return this.cancelledResult();
         // 子目标可能已结束。
       }
     }
@@ -510,7 +571,13 @@ export class DebugSession {
     return ok(this.stateValue, threads);
   }
 
-  async stackTrace(thread: number | undefined, limit = 10, cursor?: string): Promise<DebugResult<StackFrameInfo[]>> {
+  async stackTrace(
+    thread: number | undefined,
+    limit = 10,
+    cursor?: string,
+    signal?: AbortSignal,
+  ): Promise<DebugResult<StackFrameInfo[]>> {
+    if (isAborted(signal)) return this.cancelledResult();
     const selection = this.selectThread(thread, "stopped");
     if (!selection.ok) return failed(selection.code === "E_THREAD_REQUIRED" ? "partial" : "error", this.stateValue, selection.code, [selection.message]);
     const levels = clamp(limit, 1, MAX_STACK_LIMIT);
@@ -535,7 +602,7 @@ export class DebugSession {
         selection.targetId,
         "stackTrace",
         { threadId: selection.rawId, startFrame, levels },
-        { timeoutMs: 10_000 },
+        requestOptions(10_000, signal),
       );
       if (!this.referenceStillValid(epoch, revision, selection.thread.id)) {
         return failed("stale", this.stateValue, "E_STALE_HANDLE", ["execution resumed while reading the stack"]);
@@ -574,11 +641,13 @@ export class DebugSession {
       if (nextCursor !== undefined) warnings.push(`more frames available; cursor: ${nextCursor}`);
       return ok(this.stateValue, frames, warnings.length === 0 ? undefined : warnings);
     } catch (error) {
+      if (isCancelledError(error)) return this.cancelledResult();
       return failed("error", this.stateValue, "E_PROTOCOL", [error instanceof Error ? error.message : String(error)]);
     }
   }
 
-  async scopes(frameHandle: string): Promise<DebugResult<ScopeInfo[]>> {
+  async scopes(frameHandle: string, signal?: AbortSignal): Promise<DebugResult<ScopeInfo[]>> {
+    if (isAborted(signal)) return this.cancelledResult();
     const resolved = this.handles.resolve(frameHandle, this.identity, ["frame"]);
     if (!resolved.ok) return failed("stale", this.stateValue, resolved.code, [resolved.message]);
     const revision = this.handles.referenceRevision;
@@ -587,7 +656,7 @@ export class DebugSession {
         resolved.record.targetId,
         "scopes",
         { frameId: resolved.record.rawFrameId ?? resolved.record.rawReference },
-        { timeoutMs: 10_000 },
+        requestOptions(10_000, signal),
       );
       if (!this.referenceStillValid(this.stopEpochValue, revision, undefined)) {
         return failed("stale", this.stateValue, "E_STALE_HANDLE", ["execution resumed while reading scopes"]);
@@ -605,11 +674,18 @@ export class DebugSession {
       }
       return ok(this.stateValue, scopes);
     } catch (error) {
+      if (isCancelledError(error)) return this.cancelledResult();
       return failed("error", this.stateValue, "E_PROTOCOL", [error instanceof Error ? error.message : String(error)]);
     }
   }
 
-  async variables(handle: string, limit = 20, cursor?: string): Promise<DebugResult<VariableInfo[]>> {
+  async variables(
+    handle: string,
+    limit = 20,
+    cursor?: string,
+    signal?: AbortSignal,
+  ): Promise<DebugResult<VariableInfo[]>> {
+    if (isAborted(signal)) return this.cancelledResult();
     const resolved = this.handles.resolve(handle, this.identity, ["scope", "variable", "evaluate"]);
     if (!resolved.ok) return failed("stale", this.stateValue, resolved.code, [resolved.message]);
     const count = clamp(limit, 1, MAX_VARIABLE_LIMIT);
@@ -636,7 +712,7 @@ export class DebugSession {
         resolved.record.targetId,
         "variables",
         { variablesReference: resolved.record.rawReference, ...(paging ? { start, count } : {}) },
-        { timeoutMs: 10_000 },
+        requestOptions(10_000, signal),
       );
       if (!this.referenceStillValid(epoch, revision, undefined)) {
         return failed("stale", this.stateValue, "E_STALE_HANDLE", ["execution resumed while reading variables"]);
@@ -678,11 +754,17 @@ export class DebugSession {
       if (this.handles.overflow) warnings.push("handle limit reached; results are partial");
       return ok(this.stateValue, variables, warnings.length === 0 ? undefined : warnings);
     } catch (error) {
+      if (isCancelledError(error)) return this.cancelledResult();
       return failed("error", this.stateValue, "E_PROTOCOL", [error instanceof Error ? error.message : String(error)]);
     }
   }
 
-  async evaluate(frameHandle: string | undefined, expression: string): Promise<DebugResult<EvaluateInfo>> {
+  async evaluate(
+    frameHandle: string | undefined,
+    expression: string,
+    signal?: AbortSignal,
+  ): Promise<DebugResult<EvaluateInfo>> {
+    if (isAborted(signal)) return this.cancelledResult();
     const frame = this.resolveFrameId(frameHandle);
     if (frame === "stale") return failed("stale", this.stateValue, "E_STALE_HANDLE", ["frame handle is stale"]);
     const revision = this.handles.referenceRevision;
@@ -695,7 +777,7 @@ export class DebugSession {
           context: "watch",
           ...(frame?.frameId === undefined ? {} : { frameId: frame.frameId }),
         },
-        { timeoutMs: 10_000 },
+        requestOptions(10_000, signal),
       );
       if (!this.referenceStillValid(this.stopEpochValue, revision, undefined)) {
         return failed("stale", this.stateValue, "E_STALE_HANDLE", ["execution resumed while evaluating"]);
@@ -709,6 +791,7 @@ export class DebugSession {
         ...(handle === undefined ? {} : { handle }),
       });
     } catch (error) {
+      if (isCancelledError(error)) return this.cancelledResult();
       return failed("error", this.stateValue, "E_PROTOCOL", [error instanceof Error ? error.message : String(error)]);
     }
   }
@@ -719,8 +802,9 @@ export class DebugSession {
   }
 
   /** 等待第一条非 telemetry 输出，供 output 查询在事件到达前短暂等待。 */
-  waitForOutput(timeoutMs: number): Promise<boolean> {
+  waitForOutput(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
     if (this.hasVisibleOutput()) return Promise.resolve(true);
+    if (isAborted(signal)) return Promise.resolve(false);
     const { promise, resolve } = Promise.withResolvers<boolean>();
     const timer = setTimeout(() => {
       cleanup();
@@ -732,15 +816,21 @@ export class DebugSession {
       cleanup();
       resolve(true);
     };
+    const onAbort = (): void => {
+      cleanup();
+      resolve(false);
+    };
     const cleanup = (): void => {
       clearTimeout(timer);
       this.events.off("output", onOutput);
       this.events.off("terminated", onTerminated);
+      signal?.removeEventListener("abort", onAbort);
     };
     const onTerminated = (): void => {
       cleanup();
       resolve(this.hasVisibleOutput());
     };
+    signal?.addEventListener("abort", onAbort, { once: true });
     this.events.on("output", onOutput);
     this.events.on("terminated", onTerminated);
     return promise;
@@ -777,11 +867,16 @@ export class DebugSession {
     };
   }
 
-  private rpc<T = unknown>(command: string, args?: unknown, options: { timeoutMs?: number } = {}): Promise<T> {
+  private rpc<T = unknown>(command: string, args?: unknown, options: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<T> {
     return this.rootClient.request<T>(command, args, options);
   }
 
-  private rpcFor<T = unknown>(targetId: string | undefined, command: string, args?: unknown, options: { timeoutMs?: number } = {}): Promise<T> {
+  private rpcFor<T = unknown>(
+    targetId: string | undefined,
+    command: string,
+    args?: unknown,
+    options: { timeoutMs?: number; signal?: AbortSignal } = {},
+  ): Promise<T> {
     if (targetId !== undefined) {
       const target = this.children.get(targetId);
       if (target === undefined) throw new ProtocolError("E_DISPOSED", `child target ${targetId} is gone`);
@@ -797,85 +892,156 @@ export class DebugSession {
     if (typeof configuration.type !== "string" || !configuration.type.startsWith("pwa-")) {
       throw new Error("startDebugging configuration is not a pwa-node target");
     }
-    void this.startChild(configuration, args.request === "attach" ? "attach" : "launch");
-    return {};
-  }
-
-  private async startChild(configuration: Record<string, unknown>, mode: "launch" | "attach"): Promise<void> {
-    if (this.endpoint === undefined) throw new Error("child session requires a TCP adapter endpoint");
-    if (this.children.size >= 4) throw new Error("child target limit is 4");
+    if (!this.isControlAvailable()) throw new Error("debug session is terminating");
+    if (this.children.size + this.pendingChildren.size >= 4) throw new Error("child target limit is 4");
     const targetId =
       typeof configuration.__pendingTargetId === "string" && configuration.__pendingTargetId.length > 0
         ? configuration.__pendingTargetId
-        : `child-${this.children.size + 1}`;
+        : `child-${++this.nextChildId}`;
+    if (this.children.has(targetId) || this.pendingChildren.has(targetId)) {
+      throw new Error(`child target ${targetId} is already active`);
+    }
     const name = typeof configuration.name === "string" ? configuration.name : targetId;
+    const controller = new AbortController();
+    const pending: PendingChild = { id: targetId, controller, promise: Promise.resolve() };
+    this.pendingChildren.set(targetId, pending);
+    pending.promise = this.startChild(configuration, args.request === "attach" ? "attach" : "launch", targetId, name, controller.signal)
+      .catch((error) => {
+        if (this.stateValue !== "terminating") {
+          this.lastEvent = `child session failed: ${error instanceof Error ? error.message : String(error)}`;
+        }
+      })
+      .finally(() => {
+        if (this.pendingChildren.get(targetId) === pending) this.pendingChildren.delete(targetId);
+      });
+    return {};
+  }
+
+  private async startChild(
+    configuration: Record<string, unknown>,
+    mode: "launch" | "attach",
+    targetId: string,
+    name: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (this.endpoint === undefined) throw new Error("child session requires a TCP adapter endpoint");
     let child: DapClient | undefined;
+    let registered = false;
+    let promoted = false;
+    let detachListeners: (() => void) | undefined;
     try {
-      const socket = await connectLoopback(this.endpoint.port, 5_000, this.endpoint.host);
+      const socket = await connectLoopback(this.endpoint.port, 5_000, this.endpoint.host, signal);
+      if (isAborted(signal)) {
+        socket.end();
+        socket.destroy();
+        throw new Error("child session cancelled");
+      }
       child = new DapClient(streamsTransport(socket, socket, () => {
         socket.end();
         socket.destroy();
       }));
       child.registerReverseHandler("startDebugging", (request) => this.onStartDebuggingRequest(request));
       const initialized = Promise.withResolvers<void>();
-      const onInitialized = (): void => initialized.resolve();
-      this.events.once("initialized", onInitialized);
-      await child.request("initialize", {
-        clientID: "pi-dap",
-        clientName: "pi-dap",
-        adapterID: this.descriptor.id,
-        linesStartAt1: true,
-        columnsStartAt1: true,
-        pathFormat: "path",
-        supportsVariableType: true,
-        supportsVariablePaging: true,
-        supportsInvalidatedEvent: true,
-        supportsRunInTerminalRequest: false,
-        supportsStartDebuggingRequest: true,
-      }, { timeoutMs: 10_000 });
-      const promote = !this.rootPromoted && this.rootClient === this.client && this.descriptor.id === "node";
-      if (promote) {
-        this.rootClient = child;
-        this.rootPromoted = true;
-        child.onEvent((event) => this.onEvent(event.event, event.body));
-        child.onClose((error) => this.onTransportClose(error));
-      } else {
-        const target: ChildTarget = {
-          id: targetId,
-          name,
-          client: child,
-          state: "running",
-          allThreadsStopped: false,
-          threads: new Map(),
-        };
-        this.children.set(targetId, target);
-        child.onEvent((event) => this.onEvent(event.event, event.body, targetId));
-        child.onClose((error) => this.onChildTransportClose(targetId, error));
+      let sawInitialized = false;
+      const onInitialized = (): void => {
+        if (sawInitialized) return;
+        sawInitialized = true;
+        initialized.resolve();
+      };
+      this.events.on("initialized", onInitialized);
+      try {
+        await child.request("initialize", {
+          clientID: "pi-dap",
+          clientName: "pi-dap",
+          adapterID: this.descriptor.id,
+          linesStartAt1: true,
+          columnsStartAt1: true,
+          pathFormat: "path",
+          supportsVariableType: true,
+          supportsVariablePaging: true,
+          supportsInvalidatedEvent: true,
+          supportsRunInTerminalRequest: false,
+          supportsStartDebuggingRequest: true,
+        }, { timeoutMs: 10_000, signal });
+        if (isAborted(signal) || !this.isControlAvailable()) {
+          throw new Error("child session cancelled");
+        }
+        const promote = !this.rootPromoted && this.rootClient === this.client && this.descriptor.id === "node";
+        if (promote) {
+          this.rootClient = child;
+          this.rootPromoted = true;
+          promoted = true;
+          const offEvent = child.onEvent((event) => this.onEvent(event.event, event.body));
+          const offClose = child.onClose((error) => this.onTransportClose(error));
+          detachListeners = () => {
+            offEvent();
+            offClose();
+          };
+        } else {
+          const target: ChildTarget = {
+            id: targetId,
+            name,
+            client: child,
+            state: "running",
+            allThreadsStopped: false,
+            threads: new Map(),
+          };
+          this.children.set(targetId, target);
+          registered = true;
+          const offEvent = child.onEvent((event) => this.onEvent(event.event, event.body, targetId));
+          const offClose = child.onClose((error) => this.onChildTransportClose(targetId, error));
+          detachListeners = () => {
+            offEvent();
+            offClose();
+          };
+        }
+        const childConfiguration = { ...this.startArguments, ...configuration };
+        const launch = child.request(mode, childConfiguration, { timeoutMs: this.startupTimeoutMs, signal });
+        void launch.catch(() => undefined);
+        await Promise.race([initialized.promise, delay(5_000), waitForAbort(signal)]);
+        if (isAborted(signal) || !this.isControlAvailable()) {
+          throw new Error("child session cancelled");
+        }
+        await child.request("setExceptionBreakpoints", { filters: [] }, { timeoutMs: 10_000, signal }).catch(() => undefined);
+        if (isAborted(signal) || !this.isControlAvailable()) {
+          throw new Error("child session cancelled");
+        }
+        for (const path of this.breakpoints.files()) {
+          await child
+            .request(
+              "setBreakpoints",
+              {
+                source: { path: this.pathMapping?.toRemote(path) ?? path },
+                breakpoints: this.breakpoints.lines(path).map((line) => ({ line })),
+                sourceModified: false,
+              },
+              { timeoutMs: 10_000, signal },
+            )
+            .catch(() => undefined);
+          if (isAborted(signal) || !this.isControlAvailable()) {
+            throw new Error("child session cancelled");
+          }
+        }
+        if (this.capabilities["supportsConfigurationDoneRequest"] === true) {
+          await child.request("configurationDone", {}, { timeoutMs: 10_000, signal }).catch(() => undefined);
+        }
+        if (isAborted(signal) || !this.isControlAvailable()) {
+          throw new Error("child session cancelled");
+        }
+        child = undefined;
+      } finally {
+        this.events.off("initialized", onInitialized);
       }
-      const childConfiguration = { ...this.startArguments, ...configuration };
-      const launch = child.request(mode, childConfiguration, { timeoutMs: this.startupTimeoutMs });
-      await Promise.race([initialized.promise, delay(5_000)]);
-      await child.request("setExceptionBreakpoints", { filters: [] }, { timeoutMs: 10_000 }).catch(() => undefined);
-      for (const path of this.breakpoints.files()) {
-        await child
-          .request(
-            "setBreakpoints",
-            {
-              source: { path: this.pathMapping?.toRemote(path) ?? path },
-              breakpoints: this.breakpoints.lines(path).map((line) => ({ line })),
-              sourceModified: false,
-            },
-            { timeoutMs: 10_000 },
-          )
-          .catch(() => undefined);
-      }
-      if (this.capabilities["supportsConfigurationDoneRequest"] === true) {
-        await child.request("configurationDone", {}, { timeoutMs: 10_000 }).catch(() => undefined);
-      }
-      void launch.catch(() => undefined);
     } catch (error) {
-      child?.dispose();
-      this.lastEvent = `child session failed: ${error instanceof Error ? error.message : String(error)}`;
+      if (child !== undefined) {
+        detachListeners?.();
+        if (registered && this.children.get(targetId)?.client === child) this.children.delete(targetId);
+        if (promoted && this.rootClient === child) {
+          this.rootClient = this.client;
+          this.rootPromoted = false;
+        }
+        child.dispose();
+      }
       throw error;
     }
   }
@@ -906,42 +1072,34 @@ export class DebugSession {
     this.handles.invalidate();
     this.cursors.clearSession(this.identity.id);
 
-    if (this.capabilities["supportsTerminateRequest"] === true) {
+    const pending = [...this.pendingChildren.values()];
+    for (const entry of pending) entry.controller.abort();
+    await Promise.allSettled(pending.map((entry) => entry.promise));
+
+    const terminateDebuggee = !this.externalTarget;
+    if (!this.externalTarget && this.capabilities["supportsTerminateRequest"] === true) {
       await this.client.request("terminate", { restart: false }, { timeoutMs: 2_000 }).catch(() => undefined);
     }
 
     for (const [targetId, target] of this.children) {
-      await target.client.request("disconnect", { terminateDebuggee: true }, { timeoutMs: 2_000 }).catch(() => undefined);
+      await target.client.request("disconnect", { terminateDebuggee }, { timeoutMs: 2_000 }).catch(() => undefined);
       target.client.dispose();
       this.children.delete(targetId);
     }
     if (this.rootClient !== this.client) {
-      await this.rootClient.request("disconnect", { terminateDebuggee: true }, { timeoutMs: 2_000 }).catch(() => undefined);
+      await this.rootClient.request("disconnect", { terminateDebuggee }, { timeoutMs: 2_000 }).catch(() => undefined);
       this.rootClient.dispose();
     }
     if (this.externalTarget) {
       await this.client.request("disconnect", { terminateDebuggee: false }, { timeoutMs: 2_000 }).catch(() => undefined);
       this.client.dispose();
+      adapterReleased = await this.releaseProcessHandle(residual);
       target = "detached";
     } else {
       await this.client.request("disconnect", { terminateDebuggee: true }, { timeoutMs: 2_000 }).catch(() => undefined);
       this.client.dispose();
       if (this.processHandle !== undefined) {
-        await this.processHandle.waitExit(1_000);
-        // adapter 退出不代表同一自有进程组内的目标已退出；仍按同一预算回收。
-        if (this.processHandle.isGroupAlive()) {
-          const result = await terminateProcessGroup(this.processHandle, { termTimeoutMs: 2_000, killTimeoutMs: 2_000 });
-          let clean = result.clean;
-          if (!clean) {
-            // 子进程退出事件可能晚于信号回收，给父进程一次有限的 reaper 窗口。
-            await delay(200);
-            clean = !this.processHandle.isGroupAlive();
-          }
-          if (!clean) {
-            adapterReleased = false;
-            residual.push(`adapter process group ${this.processHandle.pid} is still alive`);
-          }
-        }
+        adapterReleased = await this.releaseProcessHandle(residual);
         target = this.processHandle.isGroupAlive() ? "failed" : "exited";
       } else {
         target = "unknown";
@@ -963,9 +1121,29 @@ export class DebugSession {
     return { session: "released", adapter: "released", target, residual };
   }
 
+  private async releaseProcessHandle(residual: string[]): Promise<boolean> {
+    if (this.processHandle === undefined) return true;
+    await this.processHandle.waitExit(1_000);
+    if (!this.processHandle.isGroupAlive()) return true;
+    // adapter 退出不代表同一自有进程组内的目标已退出；仍按同一预算回收。
+    const result = await terminateProcessGroup(this.processHandle, { termTimeoutMs: 2_000, killTimeoutMs: 2_000 });
+    let clean = result.clean;
+    if (!clean) {
+      // 子进程退出事件可能晚于信号回收，给父进程一次有限的 reaper 窗口。
+      await delay(200);
+      clean = !this.processHandle.isGroupAlive();
+    }
+    if (!clean) {
+      residual.push(`adapter process group ${this.processHandle.pid} is still alive`);
+      return false;
+    }
+    return true;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    for (const entry of this.pendingChildren.values()) entry.controller.abort();
     this.client.dispose();
     this.events.removeAllListeners();
   }
@@ -1202,6 +1380,10 @@ export class DebugSession {
     return this.stateValue !== "terminated" && this.stateValue !== "failed" && this.stateValue !== "cleanup_failed";
   }
 
+  private cancelledResult<T = unknown>(): DebugResult<T> {
+    return failed("cancelled", this.stateValue, "E_CANCELLED", ["operation cancelled"]);
+  }
+
   private isControlAvailable(): boolean {
     return this.isAlive() && this.stateValue !== "terminating";
   }
@@ -1349,6 +1531,22 @@ function delay(ms: number): Promise<void> {
   const timer = setTimeout(resolve, Math.max(1, ms));
   timer.unref?.();
   return promise;
+}
+
+function waitForAbort(signal: AbortSignal): Promise<void> {
+  if (isAborted(signal)) return Promise.resolve();
+  const { promise, resolve } = Promise.withResolvers<void>();
+  signal.addEventListener("abort", () => resolve(), { once: true });
+  return promise;
+}
+
+function requestOptions(timeoutMs: number, signal?: AbortSignal): { timeoutMs: number; signal?: AbortSignal } {
+  return signal === undefined ? { timeoutMs } : { timeoutMs, signal };
+}
+
+function isCancelledError(error: unknown): boolean {
+  if (error instanceof ProtocolError && error.code === "E_CANCELLED") return true;
+  return error instanceof Error && error.name === "AbortError";
 }
 
 async function settle<T>(promise: Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: Error }> {

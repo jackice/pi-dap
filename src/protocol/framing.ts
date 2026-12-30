@@ -132,6 +132,9 @@ export class FrameReader extends EventEmitter {
     this.buffer = this.buffer.length === 0 ? bytes : Buffer.concat([this.buffer, bytes]);
     this.drain();
   };
+  private readonly onEnd = (): void => this.emitClose();
+  private readonly onClose = (): void => this.emitClose();
+  private readonly onError = (error: Error): void => this.fail(new FrameProtocolError(error.message));
 
   constructor(stream: Readable, limits: Partial<FrameLimits> = {}) {
     super();
@@ -143,17 +146,24 @@ export class FrameReader extends EventEmitter {
     if (this.listening) throw new Error("reader already listening");
     this.listening = true;
     this.stream.on("data", this.onData);
-    this.stream.on("end", () => this.emitClose());
-    this.stream.on("close", () => this.emitClose());
-    this.stream.on("error", (error: Error) => this.fail(new FrameProtocolError(error.message)));
+    this.stream.on("end", this.onEnd);
+    this.stream.on("close", this.onClose);
+    this.stream.on("error", this.onError);
     this.drain();
   }
 
   dispose(): void {
     this.failed = true;
-    this.stream.off("data", this.onData);
+    this.detach();
     this.buffer = Buffer.alloc(0);
     this.removeAllListeners();
+  }
+
+  private detach(): void {
+    this.stream.off("data", this.onData);
+    this.stream.off("end", this.onEnd);
+    this.stream.off("close", this.onClose);
+    this.stream.off("error", this.onError);
   }
 
   private drain(): void {
@@ -203,6 +213,7 @@ export class FrameReader extends EventEmitter {
   private fail(error: unknown): void {
     if (this.failed) return;
     this.failed = true;
+    this.detach();
     const failure = error instanceof Error ? error : new FrameProtocolError(String(error));
     this.emit("error", failure);
     if (failure instanceof FrameProtocolError) this.emit("protocolError", failure);
@@ -211,7 +222,7 @@ export class FrameReader extends EventEmitter {
   private emitClose(): void {
     if (this.failed) return;
     this.failed = true;
-    this.stream.off("data", this.onData);
+    this.detach();
     this.emit("close");
   }
 }

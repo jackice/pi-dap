@@ -5,6 +5,7 @@ import { adapterFor, detectAdapter, normalizeAdapterId, type AdapterDescriptor, 
 import type { AdapterResolver, ResolvedAdapter } from "../adapters/resolve.js";
 import { establishConnection, type EstablishedConnection } from "../adapters/transport.js";
 import { readLoopbackListeners, readProcessIdentity } from "../platform/process.js";
+import { isAborted } from "../platform/abort.js";
 import { startJdtls, type JdtlsOptions, type JdtlsResult } from "../platform/jdtls.js";
 import { connectLoopback } from "../platform/socket.js";
 import { DapClient, streamsTransport } from "../protocol/client.js";
@@ -88,11 +89,12 @@ export class DebugService {
     return this.generationValue;
   }
 
-  async launch(input: DebugToolInput): Promise<DebugResult<SessionSnapshot>> {
+  async launch(input: DebugToolInput, signal?: AbortSignal): Promise<DebugResult<SessionSnapshot>> {
+    if (isAborted(signal)) return this.cancelledResult();
     const blocked = this.startBlocked();
     if (blocked !== undefined) return blocked;
     this.starting = true;
-    const task = this.launchInternal(input);
+    const task = this.launchInternal(input, signal);
     this.startTask = task;
     try {
       return await task;
@@ -102,11 +104,12 @@ export class DebugService {
     }
   }
 
-  private async launchInternal(input: DebugToolInput): Promise<DebugResult<SessionSnapshot>> {
+  private async launchInternal(input: DebugToolInput, signal?: AbortSignal): Promise<DebugResult<SessionSnapshot>> {
+    if (isAborted(signal)) return this.cancelledResult();
     const profileEntry = input.profile === undefined ? undefined : this.options.config.profiles?.[input.profile];
     const profile = profileEntry?.request === "launch" ? profileEntry : undefined;
     const adapterId = this.selectAdapter(input.adapter, profile?.adapter, input.program ?? profile?.program);
-    if (adapterId === "java") return this.launchJava(input, profile);
+    if (adapterId === "java") return this.launchJava(input, profile, signal);
     if (adapterId === undefined) {
       return failed("unsupported", this.state(), "E_ADAPTER", ["cannot determine a debug adapter; pass adapter or program"]);
     }
@@ -135,6 +138,7 @@ export class DebugService {
       return failed("unavailable", this.state(), "E_ADAPTER", [`no ${adapterId} debug adapter found in configuration or PATH`]);
     }
 
+    if (isAborted(signal)) return this.cancelledResult();
     const descriptor = adapterFor(adapterId);
     const generation = ++this.generationValue;
     const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
@@ -143,10 +147,9 @@ export class DebugService {
       ...(this.options.config.adapters?.[adapterId]?.env === undefined
         ? {}
         : { env: this.options.config.adapters[adapterId]?.env }),
+      ...(signal === undefined ? {} : { signal }),
     });
-    if (!connection.ok) {
-      return failed("unavailable", this.state(), connection.code, [connection.message]);
-    }
+    if (!connection.ok) return this.connectionFailure(connection);
     const session = this.createSession(identity, resolved, descriptor, connection.connection);
     const handshake = await session.startLaunch(
       {
@@ -158,10 +161,15 @@ export class DebugService {
         ...(mapping.rules === undefined ? {} : { pathRules: mapping.rules }),
       },
       mapping.mapping,
+      signal,
     );
     if (handshake.status !== "ok") {
       const cleanup = await this.finishSession(session);
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+    }
+    if (isAborted(signal)) {
+      const cleanup = await this.finishSession(session);
+      return cleanup === undefined ? this.cancelledResult() : failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
     this.install(session, resolved, generation);
     return handshake;
@@ -170,7 +178,9 @@ export class DebugService {
   private async launchJava(
     input: DebugToolInput,
     profile: LaunchProfile | undefined,
+    signal?: AbortSignal,
   ): Promise<DebugResult<SessionSnapshot>> {
+    if (isAborted(signal)) return this.cancelledResult();
     if (this.options.config.java?.jdtlsHome === undefined || this.options.config.java?.javaDebugPlugin === undefined) {
       return failed("unavailable", this.state(), "E_JDTLS", ["java.jdtlsHome and java.javaDebugPlugin must be configured"]);
     }
@@ -193,13 +203,18 @@ export class DebugService {
       ...(this.options.config.startupTimeoutMs === undefined ? {} : { timeoutMs: this.options.config.startupTimeoutMs }),
     });
     if (!jdtls.ok) return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
+    if (isAborted(signal)) {
+      await jdtls.session.dispose();
+      return this.cancelledResult();
+    }
     const generation = ++this.generationValue;
     const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
     let socket;
     try {
-      socket = await connectLoopback(jdtls.session.port, 5_000);
+      socket = await connectLoopback(jdtls.session.port, 5_000, "127.0.0.1", signal);
     } catch (error) {
       await jdtls.session.dispose();
+      if (isAborted(signal)) return this.cancelledResult();
       return failed("unavailable", this.state(), "E_JDTLS", [error instanceof Error ? error.message : String(error)]);
     }
     const client = new DapClient(
@@ -232,11 +247,17 @@ export class DebugService {
         },
       },
       mapping.mapping,
+      signal,
     );
     if (handshake.status !== "ok") {
       const cleanup = await this.finishSession(session);
       await jdtls.session.dispose();
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+    }
+    if (isAborted(signal)) {
+      const cleanup = await this.finishSession(session);
+      await jdtls.session.dispose();
+      return cleanup === undefined ? this.cancelledResult() : failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
     this.install(session, resolved, generation, jdtls.session.dispose);
     return handshake;
@@ -245,11 +266,13 @@ export class DebugService {
   async attach(
     input: DebugToolInput,
     approval: { mode: "interactive" } | { mode: "preauthorized" } | undefined,
+    signal?: AbortSignal,
   ): Promise<DebugResult<SessionSnapshot>> {
+    if (isAborted(signal)) return this.cancelledResult();
     const blocked = this.startBlocked();
     if (blocked !== undefined) return blocked;
     this.starting = true;
-    const task = this.attachInternal(input, approval);
+    const task = this.attachInternal(input, approval, signal);
     this.startTask = task;
     try {
       return await task;
@@ -262,7 +285,9 @@ export class DebugService {
   private async attachInternal(
     input: DebugToolInput,
     approval: { mode: "interactive" } | { mode: "preauthorized" } | undefined,
+    signal?: AbortSignal,
   ): Promise<DebugResult<SessionSnapshot>> {
+    if (isAborted(signal)) return this.cancelledResult();
     const profileName = input.profile;
     if (profileName === undefined) return failed("error", this.state(), "E_INPUT", ["attach requires an approved profile"]);
     const profile = this.options.config.profiles?.[profileName];
@@ -309,7 +334,7 @@ export class DebugService {
     if (!cwdResult.ok) return failed("denied", this.state(), cwdResult.code, [cwdResult.message]);
 
     if (profile.adapter === "java") {
-      return this.attachJava(profile, profileName, breakpoints.map, mapping.rules, mapping.mapping);
+      return this.attachJava(profile, profileName, breakpoints.map, mapping.rules, mapping.mapping, signal);
     }
     const resolved = await this.options.resolver.resolve(profile.adapter);
     if (resolved === undefined || resolved.command.length === 0) {
@@ -319,10 +344,16 @@ export class DebugService {
     if (descriptor.attachArguments === undefined) {
       return failed("unsupported", this.state(), "E_UNSUPPORTED", [`${profile.adapter} adapter does not support attach`]);
     }
+    if (isAborted(signal)) return this.cancelledResult();
     const generation = ++this.generationValue;
     const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
-    const connection = await establishConnection(resolved, { cwd: cwdResult.cwd });
-    if (!connection.ok) return failed("unavailable", this.state(), connection.code, [connection.message]);
+    const adapterEnv = this.options.config.adapters?.[profile.adapter]?.env;
+    const connection = await establishConnection(resolved, {
+      cwd: cwdResult.cwd,
+      ...(adapterEnv === undefined ? {} : { env: adapterEnv }),
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if (!connection.ok) return this.connectionFailure(connection);
     const session = this.createSession(identity, resolved, descriptor, connection.connection, true);
     const attachArgs = descriptor.attachArguments({
       host: profile.host ?? "127.0.0.1",
@@ -336,10 +367,15 @@ export class DebugService {
       { cwd: cwdResult.cwd, breakpoints: breakpoints.map },
       attachArgs,
       mapping.mapping,
+      signal,
     );
     if (handshake.status !== "ok") {
       const cleanup = await this.finishSession(session);
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+    }
+    if (isAborted(signal)) {
+      const cleanup = await this.finishSession(session);
+      return cleanup === undefined ? this.cancelledResult() : failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
     this.install(session, resolved, generation);
     const snapshot = session.snapshot();
@@ -352,7 +388,9 @@ export class DebugService {
     breakpoints: Readonly<Record<string, readonly number[]>>,
     pathRules: readonly PathRule[] | undefined,
     pathMapping: CompiledPathMapping | undefined,
+    signal?: AbortSignal,
   ): Promise<DebugResult<SessionSnapshot>> {
+    if (isAborted(signal)) return this.cancelledResult();
     if (this.options.config.java?.jdtlsHome === undefined || this.options.config.java?.javaDebugPlugin === undefined) {
       return failed("unavailable", this.state(), "E_JDTLS", ["java.jdtlsHome and java.javaDebugPlugin must be configured"]);
     }
@@ -363,13 +401,18 @@ export class DebugService {
       ...(this.options.config.startupTimeoutMs === undefined ? {} : { timeoutMs: this.options.config.startupTimeoutMs }),
     });
     if (!jdtls.ok) return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
+    if (isAborted(signal)) {
+      await jdtls.session.dispose();
+      return this.cancelledResult();
+    }
     const generation = ++this.generationValue;
     const identity = { owner: this.options.owner, id: randomUUID(), generation, root: this.options.root };
     let socket;
     try {
-      socket = await connectLoopback(jdtls.session.port, 5_000);
+      socket = await connectLoopback(jdtls.session.port, 5_000, "127.0.0.1", signal);
     } catch (error) {
       await jdtls.session.dispose();
+      if (isAborted(signal)) return this.cancelledResult();
       return failed("unavailable", this.state(), "E_JDTLS", [error instanceof Error ? error.message : String(error)]);
     }
     const client = new DapClient(
@@ -406,18 +449,24 @@ export class DebugService {
       { cwd: this.options.root, breakpoints },
       attachArgs,
       pathMapping,
+      signal,
     );
     if (handshake.status !== "ok") {
       const cleanup = await this.finishSession(session);
       await jdtls.session.dispose();
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
+    if (isAborted(signal)) {
+      const cleanup = await this.finishSession(session);
+      await jdtls.session.dispose();
+      return cleanup === undefined ? this.cancelledResult() : failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
+    }
     this.install(session, resolved, generation, jdtls.session.dispose);
     const snapshot = session.snapshot();
     return ok(snapshot.state, snapshot, [`attached to ${profileName} (${profile.connectionRef ?? "java"})`]);
   }
 
-  async execute(input: DebugToolInput): Promise<DebugResult<unknown>> {
+  async execute(input: DebugToolInput, signal?: AbortSignal): Promise<DebugResult<unknown>> {
     this.touch();
     const session = this.active?.session;
     switch (input.action) {
@@ -426,15 +475,16 @@ export class DebugService {
       case "terminate":
         return this.terminate();
       case "launch":
-        return this.launch(input);
+        return this.launch(input, signal);
       case "attach":
-        return this.attach(input, undefined);
+        return this.attach(input, undefined, signal);
       default:
         break;
     }
     if (session === undefined) {
       return failed("unavailable", this.state(), "E_NO_SESSION", ["no debug session; launch or attach first"]);
     }
+    if (signal?.aborted === true) return failed("cancelled", session.state, "E_CANCELLED", ["operation cancelled"]);
     const file = input.file === undefined ? undefined : await this.resolveFile(input.file);
     const requireFile = (): string | undefined => file?.path;
     switch (input.action) {
@@ -443,37 +493,37 @@ export class DebugService {
         if (path === undefined || input.line === undefined) {
           return failed("error", session.state, "E_INPUT", ["file and line are required"]);
         }
-        return session.setBreakpoint(path, input.line);
+        return session.setBreakpoint(path, input.line, signal);
       }
       case "remove_breakpoint": {
         const path = requireFile();
         if (path === undefined || input.line === undefined) {
           return failed("error", session.state, "E_INPUT", ["file and line are required"]);
         }
-        return session.removeBreakpoint(path, input.line);
+        return session.removeBreakpoint(path, input.line, signal);
       }
       case "sync_breakpoints": {
         const path = requireFile();
         if (path === undefined) return failed("error", session.state, "E_INPUT", ["file is required"]);
-        return session.syncBreakpoints(path);
+        return session.syncBreakpoints(path, signal);
       }
       case "continue":
       case "pause":
       case "step_in":
       case "step_over":
       case "step_out":
-        return session.resume(input.action, input.thread);
+        return session.resume(input.action, input.thread, signal);
       case "threads":
-        return session.getThreads();
+        return session.getThreads(signal);
       case "stack_trace":
-        return session.stackTrace(input.thread, input.limit ?? 10, input.cursor);
+        return session.stackTrace(input.thread, input.limit ?? 10, input.cursor, signal);
       case "scopes": {
         if (input.handle === undefined) return failed("error", session.state, "E_INPUT", ["handle is required"]);
-        return session.scopes(input.handle);
+        return session.scopes(input.handle, signal);
       }
       case "variables": {
         if (input.handle === undefined) return failed("error", session.state, "E_INPUT", ["handle is required"]);
-        return session.variables(input.handle, input.limit ?? 20, input.cursor);
+        return session.variables(input.handle, input.limit ?? 20, input.cursor, signal);
       }
       case "evaluate": {
         if (input.expression === undefined || input.expression.length === 0) {
@@ -485,12 +535,13 @@ export class DebugService {
         if (!this.options.policy.canEvaluate(this.generationValue)) {
           return failed("denied", session.state, "E_AUTH_REQUIRED", ["此调试操作需要用户授权"]);
         }
-        return session.evaluate(input.handle, input.expression);
+        return session.evaluate(input.handle, input.expression, signal);
       }
       case "output": {
         const first = session.readOutput(input.cursor, input.limit ?? 4 * 1024);
         if (first.status === "ok" && (first.data as { text?: string } | undefined)?.text === "") {
-          const arrived = await session.waitForOutput(500);
+          const arrived = await session.waitForOutput(500, signal);
+          if (isAborted(signal)) return failed("cancelled", session.state, "E_CANCELLED", ["operation cancelled"]);
           if (arrived) return session.readOutput(input.cursor, input.limit ?? 4 * 1024);
         }
         return first;
@@ -605,6 +656,20 @@ export class DebugService {
 
   private state(): State {
     return this.active?.session.state ?? (this.residueValue === undefined ? "terminated" : "cleanup_failed");
+  }
+
+  private cancelledResult<T = unknown>(): DebugResult<T> {
+    return failed("cancelled", this.state(), "E_CANCELLED", ["operation cancelled"]);
+  }
+
+  private connectionFailure(connection: { code: string; message: string; residual?: string[] }): DebugResult<SessionSnapshot> {
+    if (connection.code === "E_CANCELLED") {
+      return failed("cancelled", this.state(), "E_CANCELLED", [connection.message]);
+    }
+    if (connection.residual !== undefined && connection.residual.length > 0) {
+      return failed("error", this.state(), "E_CLEANUP_FAILED", connection.residual);
+    }
+    return failed("unavailable", this.state(), connection.code, [connection.message]);
   }
 
   private startBlocked(): DebugResult<SessionSnapshot> | undefined {

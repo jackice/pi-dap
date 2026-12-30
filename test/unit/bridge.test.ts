@@ -1,8 +1,9 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { DebugService } from "../../src/core/service.js";
 import { createDapExtension, type DapExtensionOptions } from "../../src/pi/bridge.js";
 
 const fixturePath = fileURLToPath(new URL("../fixtures/fake-dap-adapter.mjs", import.meta.url));
@@ -184,6 +185,37 @@ function emitSerial(bus: EventBus, scopeId: string, serial: number, eligible = t
     },
   });
   return replies;
+}
+
+async function logCommands(path: string): Promise<string[]> {
+  try {
+    return (await readFile(path, "utf8"))
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .map((line) => (JSON.parse(line) as { command?: string }).command ?? "");
+  } catch {
+    return [];
+  }
+}
+
+async function waitForLogCommand(path: string, command: string, count = 1): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const commands = await logCommands(path);
+    if (commands.filter((entry) => entry === command).length >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`command ${command} was not observed`);
+}
+
+async function waitForToolState(tool: ToolDefinitionLike, ctx: FakeContext, state: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (Date.now() < deadline) {
+    const status = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
+    if (status.content[0]?.text.includes(`state: ${state}`)) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`state ${state} was not observed`);
 }
 
 function rotatingHost(bus: EventBus, serial: number): { emit(scopeId: string): void; changed: string[] } {
@@ -534,4 +566,124 @@ describe("Pi bridge", () => {
     expect(status.isError).toBeUndefined();
     expect(created).toHaveLength(1);
   });
+
+  it("cancels queries without terminating the debug session", async () => {
+    const logDir = await mkdtemp(join(tmpdir(), "pi-dap-bridge-log-"));
+    const log = join(logDir, "requests.log");
+    const { pi, tool, root, commands } = await harness({
+      adapters: {
+        python: {
+          command: [process.execPath, fixturePath, "--mode=slow-query"],
+          env: { PI_FAKE_REQUEST_LOG: log },
+        },
+      },
+    });
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await commands.get("dap")!("on", ctx);
+    try {
+      const launched = await tool.execute(
+        "id",
+        { action: "launch", adapter: "python", program: join(root, "main.py") },
+        undefined,
+        undefined,
+        ctx,
+      );
+      expect(launched.isError).toBeUndefined();
+      await waitForToolState(tool, ctx, "stopped");
+      const stack = await tool.execute("id", { action: "stack_trace", thread: 1 }, undefined, undefined, ctx);
+      const handle = /\[([0-9a-f-]+)\]/.exec(stack.content[0]?.text ?? "")?.[1];
+      expect(handle).toBeDefined();
+
+      const beforeEvaluate = (await logCommands(log)).filter((entry) => entry === "evaluate").length;
+      const evaluateController = new AbortController();
+      const evaluating = tool.execute(
+        "id",
+        { action: "evaluate", handle, expression: "x + 1" },
+        evaluateController.signal,
+        undefined,
+        ctx,
+      );
+      await waitForLogCommand(log, "evaluate", beforeEvaluate + 1);
+      evaluateController.abort();
+      const cancelledEvaluate = await evaluating;
+      expect(cancelledEvaluate.isError).toBe(true);
+      expect(cancelledEvaluate.content[0]?.text).toContain("status: cancelled");
+      const afterEvaluate = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
+      expect(afterEvaluate.isError).toBeUndefined();
+      expect(afterEvaluate.content[0]?.text).toContain("state: stopped");
+
+      const beforeStack = (await logCommands(log)).filter((entry) => entry === "stackTrace").length;
+      const stackController = new AbortController();
+      const stacking = tool.execute(
+        "id",
+        { action: "stack_trace", thread: 1 },
+        stackController.signal,
+        undefined,
+        ctx,
+      );
+      await waitForLogCommand(log, "stackTrace", beforeStack + 1);
+      stackController.abort();
+      const cancelledStack = await stacking;
+      expect(cancelledStack.isError).toBe(true);
+      expect(cancelledStack.content[0]?.text).toContain("status: cancelled");
+      const afterStack = await tool.execute("id", { action: "status" }, undefined, undefined, ctx);
+      expect(afterStack.isError).toBeUndefined();
+      expect(afterStack.content[0]?.text).toContain("state: stopped");
+      const stackAgain = await tool.execute("id", { action: "stack_trace", thread: 1 }, undefined, undefined, ctx);
+      expect(stackAgain.isError).toBeUndefined();
+
+      const terminated = await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+      expect(terminated.content[0]?.text).toContain("adapter: released");
+    } finally {
+      await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+      await rm(logDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("cancels a launch during handshake and leaves no active session", async () => {
+    const logDir = await mkdtemp(join(tmpdir(), "pi-dap-bridge-log-"));
+    const log = join(logDir, "requests.log");
+    let service: DebugService | undefined;
+    const { pi, tool, root, commands } = await harness(
+      {
+        adapters: {
+          python: {
+            command: [process.execPath, fixturePath, "--mode=slow-initialize"],
+            env: { PI_FAKE_REQUEST_LOG: log },
+          },
+        },
+      },
+      true,
+      (options) => {
+        service = new DebugService(options);
+        return service;
+      },
+    );
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await commands.get("dap")!("on", ctx);
+    try {
+      const controller = new AbortController();
+      const launching = tool.execute(
+        "id",
+        { action: "launch", adapter: "python", program: join(root, "main.py") },
+        controller.signal,
+        undefined,
+        ctx,
+      );
+      await waitForLogCommand(log, "initialize");
+      controller.abort();
+      const result = await launching;
+      expect(result.isError).toBe(true);
+      expect(result.content[0]?.text).toContain("status: cancelled");
+      expect(service?.session).toBeUndefined();
+      expect(service?.residueDiagnostic()).toBeUndefined();
+    } finally {
+      await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+      await rm(logDir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
