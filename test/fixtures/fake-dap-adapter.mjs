@@ -19,6 +19,7 @@ const state = {
   breakpoints: [],
   breakpointAttempts: 0,
   terminated: false,
+  threadExitEmitted: false,
 };
 let write;
 const queue = [];
@@ -129,6 +130,14 @@ const handlers = {
     schedule(() => emit("stopped", { reason: "entry", threadId: 1, allThreadsStopped: true }), 8);
   },
   threads(request) {
+    if (mode === "thread-exit" && !state.threadExitEmitted) {
+      respond(request, { threads: [{ id: 1, name: "main" }, { id: 2, name: "worker" }] });
+      schedule(() => {
+        state.threadExitEmitted = true;
+        emit("thread", { reason: "exited", threadId: 2 });
+      }, 20);
+      return;
+    }
     respond(request, { threads: [{ id: 1, name: "main" }] });
   },
   stackTrace(request) {
@@ -227,12 +236,19 @@ const handlers = {
 };
 
 function respondStep(request) {
+  if (mode === "continued-then-stopped") {
+    schedule(() => emit("continued", {}), 5);
+    schedule(() => respond(request, {}), 20);
+    schedule(() => emit("stopped", { reason: "step", threadId: 1 }), 220);
+    return "defer";
+  }
   respond(request, {});
   if (mode === "slow-step") {
     schedule(() => emit("output", { category: "stdout", output: "step output\n" }), 5);
     schedule(() => emit("stopped", { reason: "step", threadId: 1 }), 150);
     return;
   }
+  if (mode === "step-no-stop") return;
   schedule(() => emit("stopped", { reason: "step", threadId: 1 }), 5);
 }
 

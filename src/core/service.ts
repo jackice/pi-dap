@@ -6,7 +6,13 @@ import type { AdapterResolver, ResolvedAdapter } from "../adapters/resolve.js";
 import { establishConnection, type EstablishedConnection } from "../adapters/transport.js";
 import { readLoopbackListeners, readProcessIdentity, terminateProcessGroup, type ManagedProcess } from "../platform/process.js";
 import { isAborted, linkAbortSignals } from "../platform/abort.js";
-import { startJdtls, type JdtlsOptions, type JdtlsResult } from "../platform/jdtls.js";
+import {
+  startJdtls,
+  type JdtlsDisposeResult,
+  type JdtlsOptions,
+  type JdtlsResult,
+  type JdtlsSession,
+} from "../platform/jdtls.js";
 import { connectLoopback } from "../platform/socket.js";
 import { DapClient, streamsTransport } from "../protocol/client.js";
 import {
@@ -52,7 +58,7 @@ interface ActiveSession {
   adapter: ResolvedAdapter;
   generation: number;
   lastActivity: number;
-  jdtlsDispose?: () => Promise<void>;
+  jdtlsDispose?: () => Promise<JdtlsDisposeResult>;
 }
 
 const MAX_ARGS = 64;
@@ -64,12 +70,13 @@ const IDLE_CHECK_MS = 30_000;
 export class DebugService {
   private readonly options: ServiceOptions;
   private active: ActiveSession | undefined;
-  private cleaning: Promise<void> | undefined;
+  private cleanupTask: Promise<DebugResult<CleanupResult>> | undefined;
   private starting = false;
   private startTask: Promise<unknown> | undefined;
   private residueValue: Residue | undefined;
   private residueSession: DebugSession | undefined;
   private residueProcess: ManagedProcess | undefined;
+  private residueJdtlsDispose: (() => Promise<JdtlsDisposeResult>) | undefined;
   private startController: AbortController | undefined;
   private disposed = false;
   private generationValue: number;
@@ -238,12 +245,14 @@ export class DebugService {
       return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
     }
     if (isAborted(signal)) {
-      await jdtls.session.dispose();
+      const cleanupFailure = await this.disposeJdtlsSession(jdtls.session);
+      if (cleanupFailure !== undefined) return cleanupFailure;
       return this.cancelledResult();
     }
     const accessAfterJdtls = this.accessBlocked();
     if (accessAfterJdtls !== undefined) {
-      await jdtls.session.dispose();
+      const cleanupFailure = await this.disposeJdtlsSession(jdtls.session);
+      if (cleanupFailure !== undefined) return cleanupFailure;
       return accessAfterJdtls;
     }
     const generation = ++this.generationValue;
@@ -252,7 +261,8 @@ export class DebugService {
     try {
       socket = await connectLoopback(jdtls.session.port, 5_000, "127.0.0.1", signal);
     } catch (error) {
-      await jdtls.session.dispose();
+      const cleanupFailure = await this.disposeJdtlsSession(jdtls.session);
+      if (cleanupFailure !== undefined) return cleanupFailure;
       if (isAborted(signal)) return this.cancelledResult();
       return failed("unavailable", this.state(), "E_JDTLS", [error instanceof Error ? error.message : String(error)]);
     }
@@ -289,14 +299,12 @@ export class DebugService {
       signal,
     );
     if (handshake.status !== "ok") {
-      const cleanup = await this.finishSession(session);
-      await jdtls.session.dispose();
+      const cleanup = await this.finishSession(session, jdtls.session.dispose);
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
     const postHandshake = this.accessBlocked();
     if (postHandshake !== undefined || isAborted(signal)) {
-      const cleanup = await this.finishSession(session);
-      await jdtls.session.dispose();
+      const cleanup = await this.finishSession(session, jdtls.session.dispose);
       if (cleanup !== undefined) return failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
       return postHandshake ?? this.cancelledResult();
     }
@@ -471,12 +479,14 @@ export class DebugService {
       return failed("unavailable", this.state(), jdtls.code, [jdtls.message]);
     }
     if (isAborted(signal)) {
-      await jdtls.session.dispose();
+      const cleanupFailure = await this.disposeJdtlsSession(jdtls.session);
+      if (cleanupFailure !== undefined) return cleanupFailure;
       return this.cancelledResult();
     }
     const accessAfterJdtls = this.accessBlocked();
     if (accessAfterJdtls !== undefined) {
-      await jdtls.session.dispose();
+      const cleanupFailure = await this.disposeJdtlsSession(jdtls.session);
+      if (cleanupFailure !== undefined) return cleanupFailure;
       return accessAfterJdtls;
     }
     const generation = ++this.generationValue;
@@ -485,7 +495,8 @@ export class DebugService {
     try {
       socket = await connectLoopback(jdtls.session.port, 5_000, "127.0.0.1", signal);
     } catch (error) {
-      await jdtls.session.dispose();
+      const cleanupFailure = await this.disposeJdtlsSession(jdtls.session);
+      if (cleanupFailure !== undefined) return cleanupFailure;
       if (isAborted(signal)) return this.cancelledResult();
       return failed("unavailable", this.state(), "E_JDTLS", [error instanceof Error ? error.message : String(error)]);
     }
@@ -526,14 +537,12 @@ export class DebugService {
       signal,
     );
     if (handshake.status !== "ok") {
-      const cleanup = await this.finishSession(session);
-      await jdtls.session.dispose();
+      const cleanup = await this.finishSession(session, jdtls.session.dispose);
       return cleanup === undefined ? handshake : failed(handshake.status, cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
     }
     const postHandshake = this.accessBlocked();
     if (postHandshake !== undefined || isAborted(signal)) {
-      const cleanup = await this.finishSession(session);
-      await jdtls.session.dispose();
+      const cleanup = await this.finishSession(session, jdtls.session.dispose);
       if (cleanup !== undefined) return failed("error", cleanup.state, "E_CLEANUP_FAILED", cleanup.result.residual);
       return postHandshake ?? this.cancelledResult();
     }
@@ -545,11 +554,14 @@ export class DebugService {
   async execute(input: DebugToolInput, signal?: AbortSignal): Promise<DebugResult<unknown>> {
     this.touch();
     const session = this.active?.session;
+    if (input.acknowledge_detach !== undefined && input.action !== "terminate") {
+      return failed("error", session?.state ?? this.state(), "E_INPUT", ["acknowledge_detach is only valid with terminate"]);
+    }
     switch (input.action) {
       case "status":
         return this.status();
       case "terminate":
-        return this.terminate();
+        return this.terminate(input.acknowledge_detach === true);
       case "launch":
         return this.launch(input, signal);
       case "attach":
@@ -640,74 +652,22 @@ export class DebugService {
     return ok(session.state, session.snapshot());
   }
 
-  async terminate(): Promise<DebugResult<CleanupResult>> {
+  async terminate(acknowledgeDetach = false): Promise<DebugResult<CleanupResult>> {
     this.startController?.abort();
     await this.whenIdle();
+    const existing = this.cleanupTask;
+    if (existing !== undefined) return existing;
     const active = this.active;
-    if (active === undefined) {
-      const retry = this.residueSession;
-      if (retry !== undefined) {
-        const cleanup = await retry.retryCleanup("terminate retry");
-        if (cleanup.adapter === "failed" || cleanup.target === "failed" || cleanup.residual.length > 0) {
-          this.residueValue = {
-            sessionId: retry.sessionId,
-            adapter: retry.descriptor.id,
-            state: "cleanup_failed",
-            result: cleanup,
-          };
-          return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", cleanup.residual);
-        }
-        this.residueValue = undefined;
-        this.residueSession = undefined;
-        this.residueProcess = undefined;
-        retry.dispose();
-        return ok("terminated", cleanup);
-      }
-      if (this.residueProcess !== undefined) {
-        const release = await this.releaseResidueProcess(this.residueProcess);
-        if (!release.clean) {
-          if (this.residueValue !== undefined) {
-            this.residueValue = {
-              ...this.residueValue,
-              result: { ...this.residueValue.result, residual: release.residual },
-            };
-          }
-          return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", release.residual);
-        }
-        this.residueValue = undefined;
-        this.residueProcess = undefined;
-        return ok("terminated", {
-          session: "released",
-          adapter: "released",
-          target: "unknown",
-          residual: [],
-        });
-      }
-      if (this.residueValue !== undefined) {
-        return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", this.residueValue.result.residual);
-      }
-      return ok("terminated", {
-        session: "released",
-        adapter: "released",
-        target: "detached",
-        residual: [],
-      });
+    if (active !== undefined) return this.startActiveCleanup(active, "terminate");
+    if (this.residueSession !== undefined || this.residueProcess !== undefined || this.residueValue !== undefined) {
+      return this.startResidueCleanup(acknowledgeDetach);
     }
-    this.active = undefined;
-    this.stopIdleTimer();
-    const cleanup = await this.runGuardedCleanup(active.session, "terminate");
-    await active.jdtlsDispose?.();
-    if (cleanup.adapter === "failed" || cleanup.target === "failed" || cleanup.residual.length > 0) {
-      this.residueValue = {
-        sessionId: active.session.sessionId,
-        adapter: active.adapter.id,
-        state: "cleanup_failed",
-        result: cleanup,
-      };
-      this.residueSession = active.session;
-      return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", cleanup.residual);
-    }
-    return ok("terminated", cleanup);
+    return ok("terminated", {
+      session: "released",
+      adapter: "released",
+      target: "detached",
+      residual: [],
+    });
   }
 
   async dispose(reason: string): Promise<void> {
@@ -716,20 +676,175 @@ export class DebugService {
     this.stopIdleTimer();
     await this.whenIdle();
     this.stopIdleTimer();
+    if (this.cleanupTask !== undefined) {
+      await this.cleanupTask;
+      return;
+    }
     const active = this.active;
     if (active === undefined) return;
+    await this.startActiveCleanup(active, reason);
+  }
+
+  private startActiveCleanup(active: ActiveSession, reason: string): Promise<DebugResult<CleanupResult>> {
+    if (this.cleanupTask !== undefined) return this.cleanupTask;
     this.active = undefined;
-    const cleanup = await this.runGuardedCleanup(active.session, reason);
-    await active.jdtlsDispose?.();
-    if (cleanup.residual.length > 0) {
-      this.residueValue = {
-        sessionId: active.session.sessionId,
-        adapter: active.adapter.id,
-        state: "cleanup_failed",
-        result: cleanup,
-      };
-      this.residueSession = active.session;
+    this.stopIdleTimer();
+    const task = (async (): Promise<DebugResult<CleanupResult>> => {
+      const cleanup = await this.runSessionCleanup(active.session, active.jdtlsDispose, reason, false);
+      if (cleanup.adapter === "failed" || cleanup.target === "failed" || cleanup.residual.length > 0) {
+        this.setSessionResidue(active.session, cleanup, active.jdtlsDispose);
+        return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", cleanup.residual);
+      }
+      this.clearResidue();
+      return ok("terminated", cleanup);
+    })();
+    this.cleanupTask = task;
+    const clear = (): void => {
+      if (this.cleanupTask === task) this.cleanupTask = undefined;
+    };
+    task.then(clear, clear);
+    return task;
+  }
+
+  private startResidueCleanup(acknowledgeDetach: boolean): Promise<DebugResult<CleanupResult>> {
+    if (this.cleanupTask !== undefined) return this.cleanupTask;
+    const task = this.retryResidueCleanup(acknowledgeDetach);
+    this.cleanupTask = task;
+    const clear = (): void => {
+      if (this.cleanupTask === task) this.cleanupTask = undefined;
+    };
+    task.then(clear, clear);
+    return task;
+  }
+
+  private async retryResidueCleanup(acknowledgeDetach: boolean): Promise<DebugResult<CleanupResult>> {
+    const retry = this.residueSession;
+    if (retry !== undefined) {
+      const existing = this.residueValue?.result;
+      if (
+        retry.externalTarget &&
+        existing !== undefined &&
+        existing.adapter === "released" &&
+        existing.target === "unknown"
+      ) {
+        if (!acknowledgeDetach) {
+          const residual = existing.residual.length > 0 ? existing.residual : ["external target detach is unconfirmed"];
+          return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", [
+            ...residual,
+            "external target detach is unconfirmed; verify the target manually, then retry terminate with acknowledge_detach: true",
+          ]);
+        }
+        return this.clearExternalDetachGate(retry, existing);
+      }
+      const cleanup = await this.runSessionCleanup(retry, this.residueJdtlsDispose, "terminate retry", true);
+      if (cleanup.adapter === "failed" || cleanup.target === "failed" || cleanup.residual.length > 0) {
+        this.setSessionResidue(retry, cleanup, this.residueJdtlsDispose);
+        if (acknowledgeDetach && retry.externalTarget && cleanup.adapter === "released" && cleanup.target === "unknown") {
+          return this.clearExternalDetachGate(retry, cleanup);
+        }
+        return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", cleanup.residual);
+      }
+      this.clearResidue();
+      retry.dispose();
+      return ok("terminated", cleanup);
     }
+    if (this.residueProcess !== undefined) {
+      const release = await this.releaseResidueProcess(this.residueProcess);
+      if (!release.clean) {
+        if (this.residueValue !== undefined) {
+          this.residueValue = {
+            ...this.residueValue,
+            result: { ...this.residueValue.result, residual: release.residual },
+          };
+        }
+        return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", release.residual);
+      }
+      this.clearResidue();
+      return ok("terminated", {
+        session: "released",
+        adapter: "released",
+        target: "unknown",
+        residual: [],
+      });
+    }
+    if (this.residueValue !== undefined) {
+      return failed("error", "cleanup_failed", "E_CLEANUP_FAILED", this.residueValue.result.residual);
+    }
+    return ok("terminated", {
+      session: "released",
+      adapter: "released",
+      target: "detached",
+      residual: [],
+    });
+  }
+
+  private clearExternalDetachGate(
+    session: DebugSession,
+    cleanup: CleanupResult,
+  ): DebugResult<CleanupResult> {
+    this.clearResidue();
+    session.dispose();
+    return ok(
+      "terminated",
+      { ...cleanup, target: "unknown", residual: [] },
+      ["external target detach was not confirmed by the adapter; cleanup gate cleared after explicit acknowledgement"],
+    );
+  }
+
+  private clearResidue(): void {
+    this.residueValue = undefined;
+    this.residueSession = undefined;
+    this.residueProcess = undefined;
+    this.residueJdtlsDispose = undefined;
+  }
+
+  private setSessionResidue(
+    session: DebugSession,
+    cleanup: CleanupResult,
+    jdtlsDispose: (() => Promise<JdtlsDisposeResult>) | undefined,
+  ): void {
+    this.residueValue = {
+      sessionId: session.sessionId,
+      adapter: session.descriptor.id,
+      state: "cleanup_failed",
+      result: cleanup,
+    };
+    this.residueSession = session;
+    this.residueProcess = undefined;
+    this.residueJdtlsDispose = jdtlsDispose;
+  }
+
+  private async runSessionCleanup(
+    session: DebugSession,
+    jdtlsDispose: (() => Promise<JdtlsDisposeResult>) | undefined,
+    reason: string,
+    retry: boolean,
+  ): Promise<CleanupResult> {
+    let base: CleanupResult;
+    try {
+      base = retry ? await session.retryCleanup(reason) : await session.requestCleanup(reason);
+    } catch (error) {
+      base = {
+        session: "released",
+        adapter: "failed",
+        target: "unknown",
+        residual: [`session cleanup failed: ${error instanceof Error ? error.message : String(error)}`],
+      };
+    }
+    const merged: CleanupResult = { ...base, residual: [...base.residual] };
+    if (jdtlsDispose !== undefined) {
+      try {
+        const result = await jdtlsDispose();
+        if (!result.clean) {
+          merged.adapter = "failed";
+          merged.residual.push(...(result.residual.length > 0 ? result.residual : ["JDT LS process group still alive"]));
+        }
+      } catch (error) {
+        merged.adapter = "failed";
+        merged.residual.push(`JDT LS cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return merged;
   }
 
   residueDiagnostic(): string | undefined {
@@ -747,6 +862,7 @@ export class DebugService {
       result: { session: "released", adapter: "failed", target: "unknown", residual: [message] },
     };
     this.residueSession = active?.session;
+    this.residueJdtlsDispose = undefined;
   }
 
   /** 等待当前 launch/attach 结束，供撤销/关闭在清理前收敛迟到 install。 */
@@ -815,7 +931,7 @@ export class DebugService {
     if (this.starting) {
       return failed("error", this.state(), "E_BUSY", ["another debug session is starting"]);
     }
-    if (this.cleaning !== undefined) {
+    if (this.cleanupTask !== undefined) {
       return failed("error", this.state(), "E_BUSY", ["previous debug session is still cleaning up"]);
     }
     if (this.residueValue !== undefined) {
@@ -1012,39 +1128,51 @@ export class DebugService {
     return this.options.createSession?.(sessionOptions) ?? new DebugSession(sessionOptions);
   }
 
-  private async finishSession(session: DebugSession): Promise<{ state: State; result: CleanupResult } | undefined> {
-    const cleanup = await session.requestCleanup("startup failure");
+  private async finishSession(
+    session: DebugSession,
+    jdtlsDispose?: () => Promise<JdtlsDisposeResult>,
+  ): Promise<{ state: State; result: CleanupResult } | undefined> {
+    const cleanup = await this.runSessionCleanup(session, jdtlsDispose, "startup failure", false);
     session.dispose();
     if (cleanup.adapter === "failed" || cleanup.target === "failed" || cleanup.residual.length > 0) {
-      this.residueValue = {
-        sessionId: session.sessionId,
-        adapter: session.descriptor.id,
-        state: "cleanup_failed",
-        result: cleanup,
-      };
-      this.residueSession = session;
-      this.residueProcess = undefined;
+      this.setSessionResidue(session, cleanup, jdtlsDispose);
       return { state: "cleanup_failed", result: cleanup };
     }
     return undefined;
+  }
+
+  private async disposeJdtlsSession(session: JdtlsSession): Promise<DebugResult<SessionSnapshot> | undefined> {
+    let result: JdtlsDisposeResult;
+    try {
+      result = await session.dispose();
+    } catch (error) {
+      result = {
+        clean: false,
+        residual: [`JDT LS cleanup failed: ${error instanceof Error ? error.message : String(error)}`],
+      };
+    }
+    if (result.clean) return undefined;
+    const residual = result.residual.length > 0 ? result.residual : ["JDT LS process group still alive"];
+    return this.recordProcessResidue("java", session.process, residual.join("; "));
   }
 
   private install(
     session: DebugSession,
     resolved: ResolvedAdapter,
     generation: number,
-    jdtlsDispose?: () => Promise<void>,
+    jdtlsDispose?: () => Promise<JdtlsDisposeResult>,
   ): void {
-    this.active = { session, adapter: resolved, generation, lastActivity: Date.now(), ...(jdtlsDispose === undefined ? {} : { jdtlsDispose }) };
-    session.onCleanup((result) => {
+    const active: ActiveSession = {
+      session,
+      adapter: resolved,
+      generation,
+      lastActivity: Date.now(),
+      ...(jdtlsDispose === undefined ? {} : { jdtlsDispose }),
+    };
+    this.active = active;
+    session.onCleanup(() => {
       if (this.active?.session !== session) return;
-      if (result.residual.length > 0 || result.adapter === "failed") {
-        this.residueValue = { sessionId: session.sessionId, adapter: resolved.id, state: "cleanup_failed", result };
-        this.residueSession = session;
-      }
-      this.active = undefined;
-      this.stopIdleTimer();
-      void jdtlsDispose?.();
+      void this.startActiveCleanup(active, "session cleanup");
     });
     this.startIdleTimer();
   }
@@ -1075,16 +1203,6 @@ export class DebugService {
     this.idleTimer = undefined;
   }
 
-  private async runGuardedCleanup(session: DebugSession, reason: string): Promise<CleanupResult> {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    this.cleaning = promise;
-    try {
-      return await session.requestCleanup(reason);
-    } finally {
-      this.cleaning = undefined;
-      resolve();
-    }
-  }
 }
 
 export function createService(options: ServiceOptions): DebugService {

@@ -14,7 +14,6 @@ let rootWrite;
 let rootSeq = 1;
 let parentWrite;
 let childWrite;
-let breakpoints = [];
 let manyResponses = 0;
 let manyAccepted = 0;
 let manyReady = 0;
@@ -148,6 +147,9 @@ function handle(request, write, role) {
         return;
       }
       event(write, "initialized", {});
+      if (role === "parent" && mode === "step-isolation") {
+        setTimeout(() => event(write, "stopped", { reason: "entry", threadId: 1, allThreadsStopped: true }), 20);
+      }
       if (isWorker) {
         setTimeout(() => {
           event(write, "stopped", { reason: "breakpoint", threadId: 1, allThreadsStopped: true });
@@ -155,7 +157,6 @@ function handle(request, write, role) {
       }
       return;
     case "setBreakpoints":
-      if (isRoot) breakpoints = (request.arguments?.breakpoints ?? []).map((entry) => entry.line);
       response(write, request, {
         breakpoints: (request.arguments?.breakpoints ?? []).map((entry) => ({ verified: true, line: entry.line })),
       });
@@ -164,6 +165,11 @@ function handle(request, write, role) {
       response(write, request, { breakpoints: [] });
       return;
     case "configurationDone":
+      if (!isRoot && mode === "child-config-fail") {
+        errorResponse(write, request, "child configurationDone failed");
+        marker(`child-config-fail:${role}`);
+        return;
+      }
       response(write, request, {});
       if (!isRoot) {
         if (mode === "many-children") {
@@ -186,7 +192,18 @@ function handle(request, write, role) {
           }, 20);
           return;
         }
-        if (mode === "slow-child-init" || mode === "slow-child-launch" || mode === "child-init-fail" || mode === "child-launch-fail") {
+        if (mode === "step-isolation") {
+          setTimeout(() => sendStartDebugging("parent-1", "parent"), 20);
+          setTimeout(() => sendStartDebugging("worker-1", "worker"), 120);
+          return;
+        }
+        if (
+          mode === "slow-child-init" ||
+          mode === "slow-child-launch" ||
+          mode === "child-init-fail" ||
+          mode === "child-launch-fail" ||
+          mode === "child-config-fail"
+        ) {
           setTimeout(() => sendStartDebugging("single-1", "single"), 20);
           return;
         }
@@ -216,8 +233,21 @@ function handle(request, write, role) {
         ],
       });
       return;
-    case "continue":
     case "next":
+      response(write, request, {});
+      if (mode === "step-isolation") {
+        setTimeout(() => {
+          if (childWrite !== undefined) {
+            event(childWrite, "stopped", { reason: "breakpoint", threadId: 1, allThreadsStopped: true });
+          }
+        }, 50);
+        setTimeout(() => {
+          event(write, "stopped", { reason: "step", threadId: 1, allThreadsStopped: true });
+        }, 250);
+        return;
+      }
+      return;
+    case "continue":
     case "stepIn":
     case "stepOut":
     case "pause":

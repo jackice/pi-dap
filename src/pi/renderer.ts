@@ -174,10 +174,15 @@ function fallbackLines(result: AgentToolResult<unknown>, expanded: boolean): str
 }
 
 function sanitize(text: string): string {
+  // 清理终端控制序列需要匹配控制字符。
   return text
+    // oxlint-disable-next-line no-control-regex
     .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
+    // oxlint-disable-next-line no-control-regex
     .replace(/\u001b[P^_][^\u001b]*\u001b\\/g, "")
+    // oxlint-disable-next-line no-control-regex
     .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    // oxlint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
 }
 

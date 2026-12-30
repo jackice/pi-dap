@@ -17,11 +17,16 @@ export interface JdtlsOptions {
   signal?: AbortSignal;
 }
 
+export interface JdtlsDisposeResult {
+  clean: boolean;
+  residual: string[];
+}
+
 export interface JdtlsSession {
   process: ManagedProcess;
   port: number;
   dataDir: string;
-  dispose(): Promise<void>;
+  dispose(): Promise<JdtlsDisposeResult>;
 }
 
 export type JdtlsResult =
@@ -156,7 +161,12 @@ export async function startJdtls(options: JdtlsOptions): Promise<JdtlsResult> {
             // 关闭流程失败时仍回收自有进程组。
           }
           lsp.dispose();
-          await terminateProcessGroup(processHandle, { termTimeoutMs: 2_000, killTimeoutMs: 2_000 });
+          const result = await terminateProcessGroup(processHandle, { termTimeoutMs: 2_000, killTimeoutMs: 2_000 });
+          if (result.clean) return { clean: true, residual: [] };
+          return {
+            clean: false,
+            residual: [`JDT LS process group ${processHandle.pid} is still alive`],
+          };
         },
       },
     };

@@ -1,4 +1,4 @@
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,116 @@ interface ProcessStub {
 }
 
 describe("service cleanup retry", () => {
+  it("waits on the same cleanup task for concurrent terminate and dispose", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-dap-barrier-")));
+    await writeFile(join(root, "main.py"), "print(1)\n", "utf8");
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const command = [process.execPath, fixture, "--mode=normal"];
+    const factory = (options: ConstructorParameters<typeof DebugSession>[0]): DebugSession => {
+      const session = new DebugSession(options);
+      const real = session.requestCleanup.bind(session);
+      session.requestCleanup = async (reason) => {
+        entered.resolve();
+        await gate.promise;
+        return real(reason);
+      };
+      return session;
+    };
+    const service = new DebugService({
+      owner: "barrier",
+      root,
+      agentDir: root,
+      trusted: true,
+      config: { adapters: { python: { command } } },
+      resolver: new AdapterResolver({ env: process.env, pathDirs: [], overrides: { python: { command } } }),
+      policy: new DebugPolicy(),
+      createSession: factory,
+    });
+    try {
+      const launched = await service.launch({ action: "launch", adapter: "python", program: join(root, "main.py") });
+      expect(launched.status, JSON.stringify(launched)).toBe("ok");
+      const first = service.terminate();
+      await entered.promise;
+      const second = service.terminate();
+      const disposing = service.dispose("test");
+      const early = await Promise.race([
+        Promise.all([second, disposing]).then(() => "done"),
+        new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), 50)),
+      ]);
+      expect(early).toBe("waiting");
+      gate.resolve();
+      const [a, b] = await Promise.all([first, second]);
+      await disposing;
+      expect(a.status, JSON.stringify(a)).toBe("ok");
+      expect(b.status, JSON.stringify(b)).toBe("ok");
+      expect(service.session).toBeUndefined();
+    } finally {
+      gate.resolve();
+      await service.terminate();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("shares a failed cleanup result with concurrent waiters", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-dap-barrier-fail-")));
+    await writeFile(join(root, "main.py"), "print(1)\n", "utf8");
+    const entered = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    let injectFailure = true;
+    const command = [process.execPath, fixture, "--mode=normal"];
+    const factory = (options: ConstructorParameters<typeof DebugSession>[0]): DebugSession => {
+      const session = new DebugSession(options);
+      const real = session.requestCleanup.bind(session);
+      session.requestCleanup = async (reason) => {
+        entered.resolve();
+        await gate.promise;
+        const result = await real(reason);
+        if (injectFailure) {
+          injectFailure = false;
+          return { ...result, adapter: "failed", residual: ["injected cleanup failure"] };
+        }
+        return result;
+      };
+      return session;
+    };
+    const service = new DebugService({
+      owner: "barrier-fail",
+      root,
+      agentDir: root,
+      trusted: true,
+      config: { adapters: { python: { command } } },
+      resolver: new AdapterResolver({ env: process.env, pathDirs: [], overrides: { python: { command } } }),
+      policy: new DebugPolicy(),
+      createSession: factory,
+    });
+    try {
+      const launched = await service.launch({ action: "launch", adapter: "python", program: join(root, "main.py") });
+      expect(launched.status, JSON.stringify(launched)).toBe("ok");
+      const first = service.terminate();
+      await entered.promise;
+      const second = service.terminate();
+      const early = await Promise.race([
+        second.then(() => "done"),
+        new Promise<string>((resolve) => setTimeout(() => resolve("waiting"), 50)),
+      ]);
+      expect(early).toBe("waiting");
+      gate.resolve();
+      const [a, b] = await Promise.all([first, second]);
+      expect(a.status).toBe("error");
+      expect(a.code).toBe("E_CLEANUP_FAILED");
+      expect(b.status).toBe("error");
+      expect(b.code).toBe("E_CLEANUP_FAILED");
+      expect(service.residueDiagnostic()).toContain("injected cleanup failure");
+      const retried = await service.terminate();
+      expect(retried.status, JSON.stringify(retried)).toBe("ok");
+    } finally {
+      gate.resolve();
+      await service.terminate();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
   it("unblocks a new launch after a successful retry", async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "pi-dap-retry-")));
     await writeFile(join(root, "main.py"), "print(1)\n", "utf8");

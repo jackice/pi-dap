@@ -1,5 +1,9 @@
 import type { Readable, Writable } from "node:stream";
 
+const MAX_HEADER_BYTES = 8 * 1024;
+const MAX_FRAME_BYTES = 8 * 1024 * 1024;
+const MAX_BUFFER_BYTES = MAX_HEADER_BYTES + MAX_FRAME_BYTES;
+
 export interface LspMessage {
   jsonrpc: "2.0";
   id?: number | string;
@@ -23,8 +27,33 @@ export interface LspClientOptions {
   defaultTimeoutMs?: number;
 }
 
+function isLspMessage(value: unknown): value is LspMessage {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  if (record.jsonrpc !== "2.0") return false;
+  if (
+    record.id !== undefined &&
+    typeof record.id !== "string" &&
+    (typeof record.id !== "number" || !Number.isFinite(record.id))
+  ) {
+    return false;
+  }
+  if (record.method !== undefined && (typeof record.method !== "string" || record.method.length === 0)) return false;
+  if (record.error !== undefined) {
+    if (typeof record.error !== "object" || record.error === null || Array.isArray(record.error)) return false;
+    const error = record.error as Record<string, unknown>;
+    if (typeof error.code !== "number" || !Number.isFinite(error.code) || typeof error.message !== "string") return false;
+  }
+  if (record.method === undefined) {
+    if (record.id === undefined) return false;
+    if (!("result" in record) && record.error === undefined) return false;
+  }
+  return true;
+}
+
 /** 最小 LSP JSON-RPC 客户端：Content-Length framing、请求/通知/服务端请求。 */
 export class LspClient {
+  private readonly input: Readable;
   private readonly output: Writable;
   private buffer: Buffer<ArrayBufferLike> = Buffer.alloc(0);
   private seq = 0;
@@ -32,14 +61,31 @@ export class LspClient {
   private readonly notificationHandlers = new Map<string, Set<(params: unknown) => void>>();
   private readonly timeoutMs: number;
   private closed = false;
+  private readonly onData = (chunk: Buffer | string): void => {
+    this.handleData(chunk);
+  };
+  private readonly onInputError = (error: Error): void => {
+    this.fail(error);
+  };
+  private readonly onInputEnd = (): void => {
+    this.fail(new Error("LSP transport ended"));
+  };
+  private readonly onInputClose = (): void => {
+    this.fail(new Error("LSP transport closed"));
+  };
+  private readonly onOutputError = (error: Error): void => {
+    this.fail(error);
+  };
 
   constructor(input: Readable, output: Writable, options: LspClientOptions = {}) {
+    this.input = input;
     this.output = output;
     this.timeoutMs = options.defaultTimeoutMs ?? 10_000;
-    input.on("data", (chunk: Buffer) => this.onData(chunk));
-    input.on("error", (error: Error) => this.fail(error));
-    input.on("close", () => this.fail(new Error("LSP transport closed")));
-    output.on("error", (error: Error) => this.fail(error));
+    input.on("data", this.onData);
+    input.on("error", this.onInputError);
+    input.on("end", this.onInputEnd);
+    input.on("close", this.onInputClose);
+    output.on("error", this.onOutputError);
   }
 
   request<T = unknown>(method: string, params: unknown, timeoutMs = this.timeoutMs): Promise<T> {
@@ -52,13 +98,23 @@ export class LspClient {
     }, Math.max(1, timeoutMs));
     timer.unref?.();
     this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
-    this.send({ jsonrpc: "2.0", id, method, params });
+    try {
+      this.send({ jsonrpc: "2.0", id, method, params });
+    } catch (error) {
+      this.pending.delete(id);
+      clearTimeout(timer);
+      reject(error instanceof Error ? error : new Error(String(error)));
+    }
     return promise;
   }
 
   notify(method: string, params: unknown): void {
     if (this.closed) return;
-    this.send({ jsonrpc: "2.0", method, params });
+    try {
+      this.send({ jsonrpc: "2.0", method, params });
+    } catch (error) {
+      this.fail(error instanceof Error ? error : new Error(String(error)));
+    }
   }
 
   onNotification(method: string, handler: (params: unknown) => void): () => void {
@@ -73,18 +129,28 @@ export class LspClient {
   }
 
   private send(message: LspMessage): void {
+    if (this.closed) throw new Error("LSP client closed");
     const body = Buffer.from(JSON.stringify(message), "utf8");
     this.output.write(Buffer.concat([Buffer.from(`Content-Length: ${body.length}\r\n\r\n`, "ascii"), body]));
   }
 
-  private onData(chunk: Buffer | string): void {
+  private handleData(chunk: Buffer | string): void {
     if (this.closed) return;
     const bytes = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
     this.buffer = this.buffer.length === 0 ? bytes : Buffer.concat([this.buffer, bytes]);
+    if (this.buffer.length > MAX_BUFFER_BYTES) {
+      this.fail(new Error("LSP buffer exceeds limit"));
+      return;
+    }
     for (;;) {
+      if (this.closed) return;
       const end = this.buffer.indexOf("\r\n\r\n");
       if (end === -1) {
-        if (this.buffer.length > 8 * 1024) this.fail(new Error("LSP header exceeds limit"));
+        if (this.buffer.length > MAX_HEADER_BYTES) this.fail(new Error("LSP header exceeds limit"));
+        return;
+      }
+      if (end > MAX_HEADER_BYTES) {
+        this.fail(new Error("LSP header exceeds limit"));
         return;
       }
       const header = this.buffer.subarray(0, end).toString("ascii");
@@ -94,30 +160,43 @@ export class LspClient {
         return;
       }
       const length = Number(match[1]);
-      const start = end + 4;
-      if (length > 8 * 1024 * 1024) {
+      if (!Number.isSafeInteger(length) || length < 0 || length > MAX_FRAME_BYTES) {
         this.fail(new Error("LSP frame exceeds limit"));
         return;
       }
-      if (this.buffer.length < start + length) return;
+      const start = end + 4;
+      if (this.buffer.length < start + length) {
+        if (this.buffer.length > MAX_BUFFER_BYTES) this.fail(new Error("LSP buffer exceeds limit"));
+        return;
+      }
       const body = this.buffer.subarray(start, start + length).toString("utf8");
       this.buffer = this.buffer.subarray(start + length);
-      let message: LspMessage;
+      let parsed: unknown;
       try {
-        message = JSON.parse(body) as LspMessage;
+        parsed = JSON.parse(body);
       } catch {
         this.fail(new Error("LSP invalid JSON"));
         return;
       }
-      this.dispatch(message);
+      if (!isLspMessage(parsed)) {
+        this.fail(new Error("invalid LSP JSON-RPC message"));
+        return;
+      }
+      try {
+        this.dispatch(parsed);
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)));
+        return;
+      }
     }
   }
 
   private dispatch(message: LspMessage): void {
     if (message.id !== undefined && message.method === undefined) {
-      const entry = this.pending.get(Number(message.id));
+      const id = typeof message.id === "number" ? message.id : Number(message.id);
+      const entry = this.pending.get(id);
       if (entry === undefined) return;
-      this.pending.delete(Number(message.id));
+      this.pending.delete(id);
       clearTimeout(entry.timer);
       if (message.error !== undefined) entry.reject(new LspError(message.error.code, message.error.message));
       else entry.resolve(message.result);
@@ -155,13 +234,25 @@ export class LspClient {
     this.send({ jsonrpc: "2.0", id, result });
   }
 
+  private detach(): void {
+    this.input.off("data", this.onData);
+    this.input.off("error", this.onInputError);
+    this.input.off("end", this.onInputEnd);
+    this.input.off("close", this.onInputClose);
+    this.output.off("error", this.onOutputError);
+  }
+
   private fail(error: Error): void {
     if (this.closed) return;
     this.closed = true;
-    for (const entry of this.pending.values()) {
+    this.buffer = Buffer.alloc(0);
+    this.detach();
+    const pending = [...this.pending.values()];
+    this.pending.clear();
+    for (const entry of pending) {
       clearTimeout(entry.timer);
       entry.reject(error);
     }
-    this.pending.clear();
+    this.notificationHandlers.clear();
   }
 }

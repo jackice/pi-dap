@@ -38,4 +38,5 @@ export interface DebugToolInput {
   expression?: string;
   limit?: number;
   cursor?: string;
+  acknowledge_detach?: boolean;
 }

@@ -18,7 +18,11 @@ async function workspace(): Promise<string> {
   return root;
 }
 
-async function createSession(mode = "normal", requestTimeoutMs?: number): Promise<{ session: DebugSession; root: string }> {
+async function createSession(
+  mode = "normal",
+  requestTimeoutMs?: number,
+  controlStopTimeoutMs?: number,
+): Promise<{ session: DebugSession; root: string }> {
   const root = await workspace();
   const resolved: ResolvedAdapter = {
     id: "python",
@@ -35,6 +39,7 @@ async function createSession(mode = "normal", requestTimeoutMs?: number): Promis
     ...(connection.connection.process === undefined ? {} : { process: connection.connection.process }),
     startupTimeoutMs: 10_000,
     ...(requestTimeoutMs === undefined ? {} : { requestTimeoutMs }),
+    ...(controlStopTimeoutMs === undefined ? {} : { controlStopTimeoutMs }),
   });
   return { session, root };
 }
@@ -282,6 +287,71 @@ describe("DebugSession control and queries", () => {
       expect(resumed.status).toBe("ok");
       expect(elapsed).toBeGreaterThanOrEqual(100);
       expect(session.state).toBe("stopped");
+    } finally {
+      await cleanup(session);
+    }
+  });
+
+  it("waits through continued events for the target stop", async () => {
+    const { session, root } = await createSession("continued-then-stopped");
+    try {
+      await launch(session, root);
+      await waitUntil(() => session.state === "stopped", 2_000);
+      const startedAt = Date.now();
+      const result = await session.resume("step_over", 1);
+      expect(result.status, JSON.stringify(result)).toBe("ok");
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(150);
+      expect(result.state).toBe("stopped");
+      expect(session.state).toBe("stopped");
+    } finally {
+      await cleanup(session);
+    }
+  });
+
+  it("keeps result, session and thread state consistent when a step stop times out", async () => {
+    const { session, root } = await createSession("step-no-stop", undefined, 1_000);
+    try {
+      await launch(session, root);
+      await waitUntil(() => session.state === "stopped", 2_000);
+      const result = await session.resume("step_over", 1);
+      expect(result.status).toBe("ok");
+      expect(result.state).toBe("running");
+      expect(session.state).toBe("running");
+      const threads = await session.getThreads();
+      expect(threads.data?.[0]?.stopped).toBe("running");
+    } finally {
+      await cleanup(session);
+    }
+  });
+
+  it("removes an exited thread from caches and routing", async () => {
+    const { session, root } = await createSession("thread-exit");
+    try {
+      await launch(session, root);
+      await waitUntil(() => session.state === "stopped", 2_000);
+      const threads = await session.getThreads();
+      expect(threads.data?.map((thread) => thread.id)).toEqual([1, 2]);
+      await waitUntil(() => session.snapshot().threads.length === 1, 2_000);
+      expect(session.snapshot().threads.map((thread) => thread.id)).toEqual([1]);
+      const stack = await session.stackTrace(2);
+      expect(stack.status).toBe("error");
+      expect(stack.code).toBe("E_THREAD");
+    } finally {
+      await cleanup(session);
+    }
+  });
+
+  it("warns that a locally cancelled evaluate may still run remotely", async () => {
+    const { session, root } = await createSession("slow-eval");
+    try {
+      await launch(session, root);
+      await waitUntil(() => session.state === "stopped", 2_000);
+      const controller = new AbortController();
+      const pending = session.evaluate(undefined, "x + 1", controller.signal);
+      setTimeout(() => controller.abort(), 20);
+      const result = await pending;
+      expect(result.status).toBe("cancelled");
+      expect(result.warnings?.join(" ")).toContain("target may still execute");
     } finally {
       await cleanup(session);
     }

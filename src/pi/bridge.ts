@@ -66,6 +66,12 @@ export const DEBUG_PARAMETERS = Type.Object({
   expression: Type.Optional(Type.String({ maxLength: 1024, description: "Expression for evaluate." })),
   limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, description: "Maximum returned records." })),
   cursor: Type.Optional(Type.String({ description: "Cursor from a previous truncated result." })),
+  acknowledge_detach: Type.Optional(
+    Type.Boolean({
+      description:
+        "After manually verifying an external target, use with terminate to clear an unconfirmed detach cleanup gate.",
+    }),
+  ),
 });
 
 export type DebugToolParams = Static<typeof DEBUG_PARAMETERS>;
@@ -359,9 +365,15 @@ class Bridge {
     if (!this.policy.canDeclare() || this.policy.currentScope !== scopeId) return;
     if (this.service !== undefined) {
       if (this.service.residueDiagnostic() !== undefined) return;
-      if (this.root === root) return;
-      await this.teardown("workspace changed");
-      if (this.service !== undefined) return;
+      if (this.service.isDisposed) {
+        this.service = undefined;
+        this.root = undefined;
+      } else if (this.root === root) {
+        return;
+      } else {
+        await this.teardown("workspace changed");
+        if (this.service !== undefined) return;
+      }
     }
     const loaded = await loadUserConfig(this.options.agentDir ?? getAgentDir());
     if (!this.policy.canDeclare() || this.policy.currentScope !== scopeId) return;
@@ -449,6 +461,8 @@ class Bridge {
   ): Promise<DebugResult<unknown>> {
     if (isAborted(signal)) return this.cancelledResult(service);
     if (!this.confirmationStillValid(service, ctx, scopeId, root)) return this.authorizationDenied(service);
+    const generationAtRequest = service.generation;
+    const sessionIdAtRequest = service.session?.sessionId;
     if (input.action === "evaluate") {
       if (!ctx.hasUI) return first;
       const approved = await ctx.ui.confirm(
@@ -457,8 +471,14 @@ class Bridge {
       );
       if (!approved) return first;
       if (isAborted(signal)) return this.cancelledResult(service);
-      if (!this.confirmationStillValid(service, ctx, scopeId, root)) return this.authorizationDenied(service);
-      this.policy.authorizeEvaluate(service.generation);
+      if (
+        !this.confirmationStillValid(service, ctx, scopeId, root) ||
+        service.generation !== generationAtRequest ||
+        service.session?.sessionId !== sessionIdAtRequest
+      ) {
+        return this.authorizationDenied(service);
+      }
+      this.policy.authorizeEvaluate(generationAtRequest);
       return service.execute(input, signal);
     }
     if (input.action === "attach") {
@@ -467,19 +487,26 @@ class Bridge {
       if (profileName === undefined) return first;
       const profile = this.config.profiles?.[profileName];
       if (profile === undefined || profile.request !== "attach") return first;
+      const attachGeneration = generationAtRequest + 1;
       const approved = await ctx.ui.confirm(
         "Attach debugger",
         `Attach to profile ${profileName} (${profile.host}:${profile.port})? External targets are never signalled.`,
       );
       if (!approved) return first;
       if (isAborted(signal)) return this.cancelledResult(service);
-      if (!this.confirmationStillValid(service, ctx, scopeId, root)) return this.authorizationDenied(service);
+      if (
+        !this.confirmationStillValid(service, ctx, scopeId, root) ||
+        service.generation + 1 !== attachGeneration ||
+        service.session !== undefined
+      ) {
+        return this.authorizationDenied(service);
+      }
       this.policy.authorizeAttach({
         owner: this.owner,
         scopeId,
         profile: profileName,
         workspaceRoot: root,
-        generation: service.generation + 1,
+        generation: attachGeneration,
         targetKey: targetKeyFor(profile),
         ...(profile.connectionRef === undefined ? {} : { connectionRef: profile.connectionRef }),
       });
@@ -528,6 +555,10 @@ class Bridge {
     if (service === undefined) return;
     if (service.session === undefined && service.residueDiagnostic() !== undefined) {
       await service.terminate();
+      if (this.service === service && service.residueDiagnostic() === undefined) {
+        this.service = undefined;
+        this.root = undefined;
+      }
       return;
     }
     await this.disposeService(service, "authorization revoked");

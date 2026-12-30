@@ -33,13 +33,19 @@ Check whether the adapter still sends `startDebugging`. ADR-001 describes the ac
 
 ## `cleanup_failed`
 
-The adapter process group could not be confirmed reaped. `terminate` keeps the evidence and permits a bounded retry. Inspect processes with the recorded PID before acting:
+When an owned adapter process group could not be confirmed reaped, `terminate` keeps the evidence and permits a bounded retry. Inspect processes with the recorded PID before acting:
 
 ```bash
 ps -o pid,ppid,lstart,command -p <pid>
 ```
 
 Do not use blanket `kill` commands. External targets are never signalled by this extension.
+
+If an external attach reports `target: unknown` with `external target disconnect failed`, all owned adapter resources may already be released while the adapter could not confirm that the external target detached. Verify the external target manually (it is never signalled by pi-dap), then retry `terminate` with `acknowledge_detach: true` to clear the cleanup gate. The result still reports `target: unknown`; the flag is only an acknowledgement after manual verification and never bypasses owned process cleanup.
+
+## Cancelled `evaluate`
+
+Cancelling an `evaluate` tool call only cancels the local wait. If the request was already sent to the adapter, the target may still execute the expression; pi-dap reports this warning rather than pretending the remote side effect was undone.
 
 ## JDT LS fails to start
 

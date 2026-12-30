@@ -159,6 +159,12 @@ describe("external attach cleanup", () => {
         expect(cleanup.residual.join(" ")).toContain("disconnect failed");
         expect(session.state).toBe("cleanup_failed");
         expect(isAlive(pid!), `adapter pid ${pid} still alive`).toBe(false);
+        const retry = await session.retryCleanup("retry");
+        expect(retry.adapter).toBe("released");
+        expect(retry.target).toBe("unknown");
+        expect(retry.residual.join(" ")).toContain("disconnect failed");
+        expect(retry.residual.join(" ")).not.toContain("client disposed");
+        expect(session.state).toBe("cleanup_failed");
       } finally {
         session.dispose();
       }

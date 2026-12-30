@@ -125,7 +125,9 @@ export class DebugSession {
   private readonly events = new EventEmitter<SessionEvents>();
   private stateValue: State = "starting";
   private eventSeq = 0;
-  private stateEventSeq = 0;
+  private readonly stoppedSeq = new Map<string, number>();
+  private readonly targetStopped = new Map<string, boolean>();
+  private readonly detachFailures = new Map<string, string>();
   private stopEpochValue = 0;
   private stopReason: string | undefined;
   private stopThreadId: number | undefined;
@@ -150,7 +152,6 @@ export class DebugSession {
   private readonly syntheticThreads = new Map<string, number>();
   private nextSyntheticThreadId = 100_000;
   private threadCache: ThreadInfo[] = [];
-  private lastStopTargetId: string | undefined;
   private readonly endpoint: { host: string; port: number } | undefined;
 
   constructor(options: SessionOptions) {
@@ -487,7 +488,7 @@ export class DebugSession {
     } as const;
     const command = commands[action];
     const body = { threadId: selection.rawId };
-    const seqBefore = this.stateEventSeq;
+    const stopBaseline = this.stopSeqFor(selection.targetId);
     if (action !== "pause") this.handles.invalidate();
     try {
       await this.rpcFor(selection.targetId, command, body, requestOptions(10_000, signal));
@@ -500,15 +501,19 @@ export class DebugSession {
       this.transition("unknown");
       return failed("timeout", "unknown", "E_CONTROL_UNKNOWN", [protocol?.message ?? String(error)]);
     }
-    if (this.stateEventSeq !== seqBefore) return this.controlOutcome();
+    const stopArrived = this.stopSeqFor(selection.targetId) > stopBaseline && this.isTargetStopped(selection.targetId);
     if (action === "continue") {
+      if (stopArrived) return this.controlOutcome();
       this.transition("running");
       return ok("running", { threads: this.threadList() });
     }
-    const stopped = await this.waitForStop(seqBefore, this.controlStopTimeoutMs, selection.targetId, signal);
+    if (stopArrived) return this.controlOutcome();
+    this.markTargetRunning(selection.targetId);
+    const stopped = await this.waitForStop(stopBaseline, this.controlStopTimeoutMs, selection.targetId, signal);
     if (isAborted(signal)) return this.cancelledResult();
     if (stopped === undefined) {
-      return ok("running", { threads: this.threadList() });
+      this.markTargetRunning(selection.targetId);
+      return this.controlOutcome();
     }
     return this.controlOutcome();
   }
@@ -800,7 +805,11 @@ export class DebugSession {
         ...(handle === undefined ? {} : { handle }),
       });
     } catch (error) {
-      if (isCancelledError(error)) return this.cancelledResult();
+      if (isCancelledError(error)) {
+        return failed("cancelled", this.stateValue, "E_CANCELLED", [
+          "evaluation was cancelled locally; the target may still execute the expression",
+        ]);
+      }
       return failed("error", this.stateValue, "E_PROTOCOL", [error instanceof Error ? error.message : String(error)]);
     }
   }
@@ -1022,28 +1031,26 @@ export class DebugSession {
       if (outcome === "abort" || isAborted(signal) || !this.isControlAvailable()) {
         throw new Error("child session cancelled");
       }
-      await child.request("setExceptionBreakpoints", { filters: [] }, { timeoutMs: 10_000, signal }).catch(() => undefined);
+      await child.request("setExceptionBreakpoints", { filters: [] }, { timeoutMs: 10_000, signal });
       if (isAborted(signal) || !this.isControlAvailable()) {
         throw new Error("child session cancelled");
       }
       for (const path of this.breakpoints.files()) {
-        await child
-          .request(
-            "setBreakpoints",
-            {
-              source: { path: this.pathMapping?.toRemote(path) ?? path },
-              breakpoints: this.breakpoints.lines(path).map((line) => ({ line })),
-              sourceModified: false,
-            },
-            { timeoutMs: 10_000, signal },
-          )
-          .catch(() => undefined);
+        await child.request(
+          "setBreakpoints",
+          {
+            source: { path: this.pathMapping?.toRemote(path) ?? path },
+            breakpoints: this.breakpoints.lines(path).map((line) => ({ line })),
+            sourceModified: false,
+          },
+          { timeoutMs: 10_000, signal },
+        );
         if (isAborted(signal) || !this.isControlAvailable()) {
           throw new Error("child session cancelled");
         }
       }
       if (this.capabilities["supportsConfigurationDoneRequest"] === true) {
-        await child.request("configurationDone", {}, { timeoutMs: 10_000, signal }).catch(() => undefined);
+        await child.request("configurationDone", {}, { timeoutMs: 10_000, signal });
       }
       await launchSettled;
       if (launchError !== undefined) throw launchError;
@@ -1100,14 +1107,20 @@ export class DebugSession {
     await Promise.allSettled(pending.map((entry) => entry.promise));
 
     const terminateDebuggee = !this.externalTarget;
-    let detachConfirmed = true;
     const disconnect = async (client: DapClient, label: string): Promise<void> => {
+      if (this.externalTarget && client.isClosed) {
+        const prior = this.detachFailures.get(label);
+        if (prior !== undefined) residual.push(prior);
+        return;
+      }
       try {
         await client.request("disconnect", { terminateDebuggee }, { timeoutMs: 2_000 });
+        if (this.externalTarget) this.detachFailures.delete(label);
       } catch (error) {
         if (this.externalTarget) {
-          detachConfirmed = false;
-          residual.push(`${label} disconnect failed: ${error instanceof Error ? error.message : String(error)}`);
+          const message = `${label} disconnect failed: ${error instanceof Error ? error.message : String(error)}`;
+          this.detachFailures.set(label, message);
+          residual.push(message);
         }
       }
     };
@@ -1124,11 +1137,16 @@ export class DebugSession {
       await disconnect(this.rootClient, "root target");
       this.rootClient.dispose();
     }
+    let detachConfirmed = true;
     if (this.externalTarget) {
       await disconnect(this.client, "external target");
       this.client.dispose();
       adapterReleased = await this.releaseProcessHandle(residual);
-      target = detachConfirmed ? "detached" : "unknown";
+      detachConfirmed = this.detachFailures.size === 0;
+      if (!detachConfirmed) target = "unknown";
+      for (const message of this.detachFailures.values()) {
+        if (!residual.includes(message)) residual.push(message);
+      }
     } else {
       await this.client.request("disconnect", { terminateDebuggee: true }, { timeoutMs: 2_000 }).catch(() => undefined);
       this.client.dispose();
@@ -1194,22 +1212,19 @@ export class DebugSession {
     }
     this.lastEvent = name;
     this.eventSeq += 1;
-    if (name === "stopped" || name === "continued" || name === "terminated" || name === "exited") {
-      this.stateEventSeq += 1;
-    }
     const record = isObject(body) ? body : {};
     switch (name) {
       case "initialized":
         this.events.emit("initialized");
         return;
       case "stopped": {
+        this.markStoppedSeq();
         this.stopEpochValue += 1;
         this.handles.beginStop(this.stopEpochValue);
         this.stopReason = typeof record.reason === "string" ? record.reason : "unknown";
         this.stopThreadId = typeof record.threadId === "number" ? record.threadId : undefined;
         this.allThreadsStopped = record.allThreadsStopped === true;
         this.location = undefined;
-        this.lastStopTargetId = undefined;
         this.transition("stopped");
         this.markThreadsStopped();
         this.events.emit("stopped", {
@@ -1222,6 +1237,7 @@ export class DebugSession {
         return;
       }
       case "continued":
+        this.targetStopped.set("", false);
         this.handles.invalidate();
         this.stopReason = undefined;
         this.stopThreadId = undefined;
@@ -1232,6 +1248,10 @@ export class DebugSession {
         return;
       case "thread": {
         if (typeof record.threadId === "number" && typeof record.reason === "string") {
+          if (record.reason === "exited") {
+            this.removeThread(record.threadId);
+            return;
+          }
           const existing = this.threads.get(record.threadId);
           const stopped = record.reason === "started" ? (this.stateValue === "stopped" ? "stopped" : "running") : this.stateValue === "stopped" ? "stopped" : "running";
           this.threads.set(record.threadId, {
@@ -1281,13 +1301,11 @@ export class DebugSession {
     const record = isObject(body) ? body : {};
     this.lastEvent = name;
     this.eventSeq += 1;
-    if (name === "stopped" || name === "continued" || name === "terminated" || name === "exited") {
-      this.stateEventSeq += 1;
-    }
     if (name === "initialized") {
       return;
     }
     if (name === "stopped") {
+      this.markStoppedSeq(targetId);
       target.state = "stopped";
       target.stopReason = typeof record.reason === "string" ? record.reason : "unknown";
       if (typeof record.threadId === "number") target.stopThreadId = record.threadId;
@@ -1296,7 +1314,6 @@ export class DebugSession {
       delete target.location;
       this.stopEpochValue += 1;
       this.handles.beginStop(this.stopEpochValue);
-      this.lastStopTargetId = targetId;
       this.transition("stopped");
       this.events.emit("stopped", {
         reason: target.stopReason,
@@ -1308,6 +1325,7 @@ export class DebugSession {
       return;
     }
     if (name === "continued") {
+      this.targetStopped.set(targetId, false);
       target.state = "running";
       delete target.stopReason;
       delete target.stopThreadId;
@@ -1326,6 +1344,10 @@ export class DebugSession {
     }
     if (name === "thread") {
       if (typeof record.threadId === "number" && typeof record.reason === "string") {
+        if (record.reason === "exited") {
+          this.removeThread(record.threadId, targetId);
+          return;
+        }
         const existing = target.threads.get(record.threadId);
         target.threads.set(record.threadId, {
           id: record.threadId,
@@ -1343,6 +1365,8 @@ export class DebugSession {
     }
     if (name === "terminated" || name === "exited") {
       this.children.delete(targetId);
+      this.stoppedSeq.delete(targetId);
+      this.targetStopped.delete(targetId);
       this.handles.invalidate();
       target.client.dispose();
       return;
@@ -1519,6 +1543,59 @@ export class DebugSession {
     };
   }
 
+  private stopSeqFor(targetId?: string): number {
+    return this.stoppedSeq.get(targetId ?? "") ?? 0;
+  }
+
+  private isTargetStopped(targetId?: string): boolean {
+    return this.targetStopped.get(targetId ?? "") === true;
+  }
+
+  private markStoppedSeq(targetId?: string): void {
+    const key = targetId ?? "";
+    this.stoppedSeq.set(key, (this.stoppedSeq.get(key) ?? 0) + 1);
+    this.targetStopped.set(key, true);
+  }
+
+  private markTargetRunning(targetId?: string): void {
+    if (targetId === undefined) {
+      this.targetStopped.set("", false);
+      if (this.stateValue !== "terminating" && this.stateValue !== "terminated") this.transition("running");
+      this.markThreadsRunning();
+      return;
+    }
+    const target = this.children.get(targetId);
+    if (target !== undefined) {
+      target.state = "running";
+      delete target.stopReason;
+      delete target.stopThreadId;
+    }
+    this.targetStopped.set(targetId, false);
+    if (
+      ![...this.children.values()].some((child) => child.state === "stopped") &&
+      this.stateValue !== "terminating" &&
+      this.stateValue !== "terminated"
+    ) {
+      this.transition("running");
+    }
+  }
+
+  private removeThread(threadId: number, targetId?: string): void {
+    if (targetId === undefined) {
+      this.threads.delete(threadId);
+      this.threadCache = this.threadCache.filter((thread) => thread.id !== threadId);
+      this.threadDirectory.delete(threadId);
+      return;
+    }
+    this.children.get(targetId)?.threads.delete(threadId);
+    const key = `${targetId}:${threadId}`;
+    const synthetic = this.syntheticThreads.get(key);
+    if (synthetic === undefined) return;
+    this.syntheticThreads.delete(key);
+    this.threadDirectory.delete(synthetic);
+    this.threadCache = this.threadCache.filter((thread) => thread.id !== synthetic);
+  }
+
   private waitForStop(
     afterSeq: number,
     timeoutMs: number,
@@ -1526,7 +1603,7 @@ export class DebugSession {
     signal?: AbortSignal,
   ): Promise<boolean | undefined> {
     if (isAborted(signal)) return Promise.resolve(undefined);
-    if (this.stateValue === "stopped" && this.stateEventSeq > afterSeq && this.lastStopTargetId === targetId) {
+    if (this.stopSeqFor(targetId) > afterSeq && this.isTargetStopped(targetId)) {
       return Promise.resolve(true);
     }
     const { promise, resolve } = Promise.withResolvers<boolean | undefined>();
@@ -1634,8 +1711,12 @@ function normalizeStream(category: unknown): OutputStream {
 function sanitizeOutput(text: string): string {
   // 清理 ANSI/CSI/OSC/DCS 控制序列与孤立控制字符。
   return text
+    // oxlint-disable-next-line no-control-regex
     .replace(/\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g, "")
+    // oxlint-disable-next-line no-control-regex
     .replace(/\u001b[P^_][^\u001b]*\u001b\\/g, "")
+    // oxlint-disable-next-line no-control-regex
     .replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    // oxlint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "");
 }

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { DebugService } from "../../src/core/service.js";
+import { DebugSession } from "../../src/core/session.js";
 import { createDapExtension, type DapExtensionOptions } from "../../src/pi/bridge.js";
 import { readProcessIdentity } from "../../src/platform/process.js";
 
@@ -685,6 +686,114 @@ describe("Pi bridge", () => {
     } finally {
       await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
       await rm(logDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("does not grant evaluate authorization across debug generations", async () => {
+    const { pi, tool, root, commands } = await harness({
+      adapters: { python: { command: [process.execPath, fixturePath] } },
+    });
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    const firstConfirm = Promise.withResolvers<void>();
+    const firstAnswer = Promise.withResolvers<boolean>();
+    let confirmCalls = 0;
+    ctx.ui.confirm = async () => {
+      confirmCalls += 1;
+      if (confirmCalls === 1) {
+        firstConfirm.resolve();
+        return firstAnswer.promise;
+      }
+      return false;
+    };
+    await commands.get("dap")!("on", ctx);
+    try {
+      const launch = () =>
+        tool.execute(
+          "id",
+          { action: "launch", adapter: "python", program: join(root, "main.py"), args: [] },
+          undefined,
+          undefined,
+          ctx,
+        );
+      const firstLaunch = await launch();
+      expect(firstLaunch.isError).toBeUndefined();
+      await waitForToolState(tool, ctx, "stopped");
+      const oldEvaluate = tool.execute("id", { action: "evaluate", expression: "x + 1" }, undefined, undefined, ctx);
+      await firstConfirm.promise;
+      const terminated = await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+      expect(terminated.isError).toBeUndefined();
+      const secondLaunch = await launch();
+      expect(secondLaunch.isError).toBeUndefined();
+      await waitForToolState(tool, ctx, "stopped");
+      firstAnswer.resolve(true);
+      const late = await oldEvaluate;
+      expect(late.isError).toBe(true);
+      expect(late.content[0]?.text).toContain("E_AUTH_REQUIRED");
+      const next = await tool.execute("id", { action: "evaluate", expression: "y" }, undefined, undefined, ctx);
+      expect(next.isError).toBe(true);
+      expect(next.content[0]?.text).toContain("E_AUTH_REQUIRED");
+      expect(confirmCalls).toBe(2);
+    } finally {
+      firstAnswer.resolve(false);
+      await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("creates a fresh service after clearing residue from a disposed service", async () => {
+    let created = 0;
+    let failCleanup = true;
+    const { pi, tool, root, commands } = await harness(
+      { adapters: { python: { command: [process.execPath, fixturePath] } } },
+      true,
+      (options) => {
+        created += 1;
+        return new DebugService({
+          ...options,
+          createSession: (sessionOptions) => {
+            const session = new DebugSession(sessionOptions);
+            const real = session.requestCleanup.bind(session);
+            session.requestCleanup = async (reason) => {
+              const result = await real(reason);
+              if (failCleanup) {
+                failCleanup = false;
+                return { ...result, adapter: "failed", residual: ["injected cleanup failure"] };
+              }
+              return result;
+            };
+            return session;
+          },
+        });
+      },
+    );
+    host(pi.events, "scope-1");
+    reconcile(pi.events, "scope-1");
+    const ctx = context(root);
+    await commands.get("dap")!("on", ctx);
+    try {
+      const launch = () =>
+        tool.execute(
+          "id",
+          { action: "launch", adapter: "python", program: join(root, "main.py"), args: [] },
+          undefined,
+          undefined,
+          ctx,
+        );
+      expect((await launch()).isError).toBeUndefined();
+      await commands.get("dap")!("off", ctx);
+      expect(created).toBe(1);
+      await commands.get("dap")!("on", ctx);
+      const retried = await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+      expect(retried.isError).toBeUndefined();
+      const relaunched = await launch();
+      expect(relaunched.isError).toBeUndefined();
+      expect(relaunched.content[0]?.text).toContain("launch — status: ok");
+      expect(created).toBe(2);
+    } finally {
+      await tool.execute("id", { action: "terminate" }, undefined, undefined, ctx);
+      await rm(root, { recursive: true, force: true });
     }
   }, 30_000);
 

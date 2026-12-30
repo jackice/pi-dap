@@ -37,6 +37,7 @@ describe("Java port failure", () => {
         process: { pid: 999_999, hasExited: true, stderrTail: "" } as never,
         dispose: async () => {
           disposed = true;
+          return { clean: true, residual: [] };
         },
       },
     };
@@ -63,6 +64,51 @@ describe("Java port failure", () => {
     expect(result.code).toBe("E_JDTLS");
     expect(disposed).toBe(true);
     expect(receivedTimeout).toBe(120_000);
+  }, 20_000);
+
+  it("records JDT LS cleanup failure after endpoint failure and recovers on terminate retry", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "pi-dap-java-residue-")));
+    const port = await freePort();
+    let alive = true;
+    const fake: JdtlsResult = {
+      ok: true,
+      session: {
+        port,
+        dataDir: "",
+        process: {
+          pid: 999_999,
+          hasExited: false,
+          stderrTail: "",
+          isGroupAlive: () => alive,
+        } as never,
+        dispose: async () => ({ clean: false, residual: ["JDT LS process group 999999 still alive"] }),
+      },
+    };
+    const config: DapConfig = {
+      startupTimeoutMs: 120_000,
+      java: { jdtlsHome: "/tmp", javaDebugPlugin: "/tmp/plugin.jar" },
+      profiles: { app: { request: "launch", adapter: "java", mainClass: "com.example.App", classPaths: ["out"] } },
+    };
+    const service = new DebugService({
+      owner: "java-residue",
+      root,
+      agentDir: root,
+      trusted: true,
+      config,
+      resolver: new AdapterResolver({ env: process.env, pathDirs: [] }),
+      policy: new DebugPolicy(),
+      startJdtls: async () => fake,
+    });
+    const launched = await service.launch({ action: "launch", profile: "app" });
+    expect(launched.status).toBe("error");
+    expect(launched.code).toBe("E_CLEANUP_FAILED");
+    expect(service.residueDiagnostic()).toContain("still alive");
+    const blocked = await service.launch({ action: "launch", profile: "app" });
+    expect(blocked.code).toBe("E_CLEANUP_FAILED");
+    alive = false;
+    const retried = await service.terminate();
+    expect(retried.status, JSON.stringify(retried)).toBe("ok");
+    expect(service.residueDiagnostic()).toBeUndefined();
   }, 20_000);
 
   it("forwards cancellation to JDT LS startup and maps cancellation", async () => {

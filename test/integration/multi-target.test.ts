@@ -209,6 +209,46 @@ describe("child target lifecycle", () => {
     }
   }, 30_000);
 
+  it("rolls back a child when configurationDone fails", async () => {
+    const session = await createModeSession("child-config-fail");
+    try {
+      await launchRoot(session);
+      await waitUntil(() => outputText(session).includes("marker:child-config-fail:parent"), 5_000);
+      await waitUntil(() => childState(session).pendingChildren.size === 0, 3_000);
+      expect(childState(session).rootPromoted).toBe(false);
+      expect(childState(session).children.size).toBe(0);
+      const threads = await session.getThreads();
+      expect(threads.status).toBe("ok");
+      expect(threads.data?.length).toBe(1);
+      expect(threads.data?.[0]?.name).toBe("root");
+      const cleanup = await session.requestCleanup("test");
+      expect(cleanup.residual).toEqual([]);
+    } finally {
+      await settleCleaned(session);
+    }
+  }, 30_000);
+
+  it("does not let a child stop end the root step wait early", async () => {
+    const session = await createModeSession("step-isolation");
+    try {
+      await launchRoot(session);
+      await waitUntil(
+        () => session.state === "stopped" && childState(session).children.size === 1,
+        5_000,
+      );
+      const startedAt = Date.now();
+      const result = await session.resume("step_over", 1);
+      expect(result.status, JSON.stringify(result)).toBe("ok");
+      expect(Date.now() - startedAt).toBeGreaterThanOrEqual(150);
+      expect(result.state).toBe("stopped");
+      expect(session.state).toBe("stopped");
+      const cleanup = await session.requestCleanup("test");
+      expect(cleanup.residual).toEqual([]);
+    } finally {
+      await settleCleaned(session);
+    }
+  }, 30_000);
+
   it("does not let one child initialized event wake another child", async () => {
     const session = await createModeSession("child-init-isolation");
     try {

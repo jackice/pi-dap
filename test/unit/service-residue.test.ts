@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
+import { adapterFor } from "../../src/adapters/registry.js";
+import type { ResolvedAdapter } from "../../src/adapters/resolve.js";
 import { AdapterResolver } from "../../src/adapters/resolve.js";
+import { establishConnection } from "../../src/adapters/transport.js";
 import { DebugPolicy } from "../../src/core/policy.js";
 import { DebugService } from "../../src/core/service.js";
 import { DebugSession, type CleanupResult } from "../../src/core/session.js";
@@ -78,6 +81,116 @@ describe("service residue handling", () => {
     } finally {
       spy.mockRestore();
       await killGroups(pidFile);
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("requires explicit acknowledgement to clear an unconfirmed external detach", async () => {
+    const root = await tempRoot();
+    const service = new DebugService({
+      owner: "residue-external",
+      root,
+      agentDir: root,
+      trusted: true,
+      config: {},
+      resolver: new AdapterResolver({ env: process.env, pathDirs: [] }),
+      policy: new DebugPolicy(),
+    });
+    const cleanup: CleanupResult = {
+      session: "released",
+      adapter: "released",
+      target: "unknown",
+      residual: ["external target disconnect failed: refused"],
+    };
+    const retryCleanup = vi.fn(async () => cleanup);
+    const dispose = vi.fn();
+    const fakeSession = {
+      sessionId: "external-1",
+      descriptor: { id: "python" },
+      externalTarget: true,
+      retryCleanup,
+      dispose,
+    } as unknown as DebugSession;
+    const internal = service as unknown as { residueValue?: unknown; residueSession?: unknown };
+    internal.residueValue = { sessionId: "external-1", adapter: "python", state: "cleanup_failed", result: cleanup };
+    internal.residueSession = fakeSession;
+    try {
+      const blocked = await service.terminate();
+      expect(blocked.status).toBe("error");
+      expect(blocked.code).toBe("E_CLEANUP_FAILED");
+      expect(blocked.warnings?.join(" ")).toContain("acknowledge_detach");
+      expect(retryCleanup).not.toHaveBeenCalled();
+
+      const recovered = await service.terminate(true);
+      expect(recovered.status, JSON.stringify(recovered)).toBe("ok");
+      expect(recovered.data?.target).toBe("unknown");
+      expect(service.residueDiagnostic()).toBeUndefined();
+      expect(dispose).toHaveBeenCalledTimes(1);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("merges JDT LS dispose failure into active cleanup residue and retries", async () => {
+    const root = await tempRoot();
+    const resolved: ResolvedAdapter = {
+      id: "python",
+      command: [process.execPath, fixture, "--mode=normal"],
+      source: "config",
+    };
+    const connection = await establishConnection(resolved, { cwd: root });
+    if (!connection.ok) throw new Error(connection.message);
+    const session = new DebugSession({
+      identity: { owner: "active-jdtls", id: "active-jdtls", generation: 1, root },
+      adapter: resolved,
+      descriptor: adapterFor("python"),
+      client: connection.connection.client,
+      ...(connection.connection.process === undefined ? {} : { process: connection.connection.process }),
+      startupTimeoutMs: 10_000,
+    });
+    const service = new DebugService({
+      owner: "active-jdtls",
+      root,
+      agentDir: root,
+      trusted: true,
+      config: {},
+      resolver: new AdapterResolver({ env: process.env, pathDirs: [] }),
+      policy: new DebugPolicy(),
+    });
+    const launched = await session.startLaunch({
+      program: join(root, "main.py"),
+      args: [],
+      cwd: root,
+      stopOnEntry: true,
+      breakpoints: {},
+    });
+    expect(launched.status, JSON.stringify(launched)).toBe("ok");
+    let disposeCalls = 0;
+    const install = service as unknown as {
+      install(
+        target: DebugSession,
+        adapter: ResolvedAdapter,
+        generation: number,
+        dispose: () => Promise<{ clean: boolean; residual: string[] }>,
+      ): void;
+    };
+    install.install(session, resolved, 1, async () => {
+      disposeCalls += 1;
+      if (disposeCalls === 1) return { clean: false, residual: ["JDT LS process group 999 still alive"] };
+      return { clean: true, residual: [] };
+    });
+    try {
+      const first = await service.terminate();
+      expect(first.status).toBe("error");
+      expect(first.code).toBe("E_CLEANUP_FAILED");
+      expect(service.residueDiagnostic()).toContain("JDT LS process group 999 still alive");
+      expect(disposeCalls).toBe(1);
+      const retried = await service.terminate();
+      expect(retried.status, JSON.stringify(retried)).toBe("ok");
+      expect(service.residueDiagnostic()).toBeUndefined();
+      expect(disposeCalls).toBe(2);
+    } finally {
+      await service.terminate();
       await rm(root, { recursive: true, force: true });
     }
   }, 30_000);
