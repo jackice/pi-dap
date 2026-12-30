@@ -1,3 +1,31 @@
+# Acceptance report — 0.5.1 quality fixes (2026-12-30)
+
+Environment: macOS 26.7.3 (Darwin 25.6.0) arm64, Node v25.9.0, Pi CLI 1.9.1 (repository SDK 1.7.0), Python 3.14.7 with debugpy 1.8.22 in `fixtures/python/.venv`, Delve 1.27.2, lldb-dap LLVM 21.0.0, Temurin JDK 25.0.5.1, JDT LS 1.64.0, java-debug 0.53.2, and the local `vscode-js-debug` build.
+
+This report records the local acceptance run for the quality-fix series before the 0.5.1 release.
+
+## Results
+
+| Item | Result | Evidence |
+|---|---|---|
+| Typecheck / Lint / Build | PASS | `npm run typecheck`, `npm run lint`, `npm run build` exited 0; lint has no warnings |
+| Unit / Protocol / Integration | PASS | `test:unit` 85 passed, `test:protocol` 20 passed, `test:integration` 43 passed |
+| 100-cycle start/cleanup stress | PASS | `test/integration/lifecycle.test.ts`: 1 test, 100 cycles, zero residual adapter processes |
+| Fault, cancellation and process reaping | PASS | 8 related test files: 46 passed; covers SIGTERM-ignoring adapters, handshake timeout, external detach, launch/query cancellation, `cleanup_failed` retry and JDT LS cancellation |
+| Python / debugpy | PASS | `python.test.ts` and `python-attach.test.ts`: 2 passed (launch and controlled attach) |
+| Go / Delve | PARTIAL | `go.test.ts`: launch passed. Explicit `PI_DAP_P1_ATTACH=1` Go PID attach timed out at 120 s on macOS; this matches the documented macOS PID-attach environment limitation. The fixture target was cleaned up |
+| Rust / CodeLLDB (lldb-dap) | PASS (launch) | `rust.test.ts`: 1 passed. PID attach is guarded to Linux/skip on macOS |
+| Node / js-debug multi-target | PASS | `node.test.ts`, `node-sourcemap.test.ts`, `p1-node-attach.test.ts`, `p1-node-worker.test.ts`, `p1-node-multitarget.test.ts`: 5 passed |
+| Java / JDT LS | PASS | Four files, 7 tests passed: launch, JDWP attach, faults, Maven and Gradle build tools |
+| Full real-adapter E2E | PASS | `npm run test:e2e`: 13 files passed, 1 skipped; 16 tests passed, 2 skipped (macOS Go/Rust PID attach) |
+| macOS arm64 + Pi host | PASS | `scripts/acceptance/configurable-activation.mjs` with real `pi` CLI and host policy `dap-host-policy.ts`: 10/10 cases passed (host-first and dap-first enabled, disabled/missing/no-host, restricted, explicit flag, legacy host config/flag, no-protocol host flag) |
+
+Host policy used: `/Users/jackice/dev/src/github.com/jackice/pi-workflow-backups/2026-12-08-h6/agent/extensions/dap-host-policy.ts`.
+
+Known limitation carried forward: macOS Go/Rust PID attach is not validated in this environment; Linux covers those rows.
+
+---
+
 # Acceptance report — P0 (2026-12-01)
 
 Environment: macOS 26.7.3 (Darwin 25.6.0) arm64, Node v25.9.0, Pi SDK 1.7.0; a native Linux aarch64 Debian 12 container (Node 22.23.5, Python 3.11.2, Go 1.25.5, LLVM 14, rustc 1.63.0); and a native Linux x64 Ubuntu 24.04.3 host (Node 22.23.5, Python 3.12.3, Go 1.25.5, Delve 1.27.2, LLVM 18 lldb-dap, rustc 1.75.0, JDK 25.0.5.1).

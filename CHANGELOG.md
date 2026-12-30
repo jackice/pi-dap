@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.1 (2026-12-30)
+
+- Fix adapter startup cleanup and residue handling when adapter processes survive SIGTERM or handshake failures.
+- Track in-flight Node child sessions, drain them on cleanup, validate launch/attach results and isolate child initialized events.
+- Propagate cancellation through launch, attach, JDT LS startup, control waits and DAP requests; serialize terminate, dispose and automatic cleanup with one cleanup barrier.
+- Fix external attach cleanup semantics, external detach acknowledgement identity binding and stale authorization confirmations.
+- Keep multi-target session, target and thread states consistent on stop, continue, exit and connection close.
+- Correct step command mapping and blocked-write timeout/cancellation handling in the DAP client.
+- Harden LSP header parsing, response validation, ID matching and frame buffer handling.
+- Add regression tests and record the macOS arm64 acceptance run in `docs/acceptance.md`.
+
 ## 0.5.0 (2026-12-02)
 
 - Add user-level `enabled` boolean to `dap.json`. When `true`, each real session start requests the
